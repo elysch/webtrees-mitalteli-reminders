@@ -74,8 +74,95 @@ Installation & upgrading
 
    | Table | Purpose |
    |---|---|
-   | `mitalteli_reminders_subscriptions` | one row per subscriber: `gedid` (XREF), `days_ahead`, `max_distance`, `include_deceased`, `include_marriages` |
+   | `mitalteli_reminders_subs` | one row per subscriber: `gedid` (XREF), `days_ahead`, `max_distance`, `include_deceased`, `include_marriages` |
    | `mitalteli_reminders_follows` | followed birthdays: `(gedid, target, days_ahead)` (`days_ahead` NULL = the member's general setting) |
+
+   (Table names are shown without webtrees' table prefix.)
+
+   webtrees 2.3 replaced the Illuminate database layer with `fisharebest/database`, which
+   only accepts table and index names of up to 31 characters. The subscriptions table of
+   earlier releases on webtrees 2.2 was called `mitalteli_reminders_subscriptions` (33
+   characters), so **every webtrees version now uses `mitalteli_reminders_subs`**. If the
+   old-named table is found, it is migrated automatically — see the next section.
+
+Migrating the old table name (automatic) and its journal
+---------------------------------------------------------
+
+The first time the module runs after being updated (and again whenever the module
+settings are saved), if the table `mitalteli_reminders_subscriptions` exists, the module:
+
+1. creates the new tables if they are missing;
+2. reads the rows of the old table and writes **a backup of them** to
+   `data/mitalteli-reminders/migration-<UTC date>-<random>.json` (inside webtrees' data
+   folder, with an extra `.htaccess`; it only holds subscriber XREFs and numeric settings —
+   no e-mail addresses, names or tokens). **If the backup cannot be written, nothing is
+   copied or dropped**: the module keeps working on the old table, an error is written to
+   webtrees' log and the migration is tried again on a later request;
+3. copies the rows into `mitalteli_reminders_subs`, all or none (one database
+   transaction). A subscriber that the new table already has is **not overwritten**; the
+   old values stay in the backup. If an earlier release had already copied the rows once
+   (webtrees 2.2 → 2.3), the copy is skipped so that subscriptions removed since then do
+   not come back;
+4. checks that every old subscriber is in the new table;
+5. drops `mitalteli_reminders_subscriptions`. If the database account is not allowed to
+   drop tables, the old table is left in place (unused) and the problem is logged; nothing
+   is lost.
+
+The **journal** of what was done is the same JSON file (`events`: timestamped steps, row
+counts, conflicts, errors, plus module/webtrees versions) and, as a one-line summary, the
+*Control panel → Website logs* (configuration entry, or error entry if something failed).
+`mitalteli_reminders_follows` keeps its name; it is not renamed or moved.
+
+### Reverting the table-name migration
+
+Only needed if you want to go back to a release that uses `mitalteli_reminders_subscriptions`
+(webtrees 2.2.x). On webtrees 2.3 the older releases already used
+`mitalteli_reminders_subs`, so there is nothing to revert there: just install the older
+release.
+
+1. Make a database backup first.
+2. Put the older release of the module in `modules_v4/mitalteli-reminders/` (this release
+   would migrate the table again as soon as it finds the old name).
+3. Recreate the old table (MySQL/MariaDB; replace `wt_` by your table prefix and use the
+   character set/collation of your other webtrees tables, see
+   `SHOW TABLE STATUS LIKE 'wt_individuals'`). If the older release has already created
+   the table, skip this step:
+
+   ```sql
+   CREATE TABLE wt_mitalteli_reminders_subscriptions (
+       id                INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+       gedid             VARCHAR(20) NOT NULL,
+       days_ahead        INT NOT NULL DEFAULT 1,
+       max_distance      INT NOT NULL DEFAULT 0,
+       include_deceased  TINYINT(1) NOT NULL DEFAULT 0,
+       include_marriages TINYINT(1) NOT NULL DEFAULT 0,
+       created           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+       UNIQUE KEY wt_mitalteli_reminders_subscriptions_gedid_unique (gedid)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+   ```
+
+4. Fill it with the **current** subscriptions (this includes changes made after the
+   migration):
+
+   ```sql
+   INSERT INTO wt_mitalteli_reminders_subscriptions
+          (gedid, days_ahead, max_distance, include_deceased, include_marriages, created)
+   SELECT gedid, days_ahead, max_distance, include_deceased, include_marriages,
+          COALESCE(created, CURRENT_TIMESTAMP)
+     FROM wt_mitalteli_reminders_subs;
+   ```
+
+   To restore the rows **as they were before the migration** instead, take them from the
+   `backup.rows` list of the journal file (`gedid`, `days_ahead`, `max_distance`,
+   `include_deceased`, `include_marriages`, `created`) and insert those; the same file is
+   the way to rebuild the data if the new table itself is ever lost.
+5. Check in webtrees that the subscriptions are there. Then, optionally, drop the new
+   table (`DROP TABLE wt_mitalteli_reminders_subs;`) and delete the module's flags so the
+   older release re-verifies everything:
+   `DELETE FROM wt_site_setting WHERE setting_name IN ('MITALTELI_EVENT_REMINDERS_SCHEMA', 'MITALTELI_EVENT_REMINDERS_COPIED');`
+
+If you later install this release again, the old-named table is found again and migrated
+again (a new journal file is written each time).
 
 Module preferences (administration)
 -----------------------------------

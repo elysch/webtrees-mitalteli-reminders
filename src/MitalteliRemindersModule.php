@@ -17,9 +17,7 @@ use Fisharebest\Webtrees\Module\ModuleSidebarInterface;
 use Fisharebest\Webtrees\Module\ModuleConfigInterface;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Contracts\UserInterface;
-use Fisharebest\Webtrees\DB;
 use Fisharebest\Webtrees\FlashMessages;
-use Fisharebest\Webtrees\Http\RequestHandlers\LoginPage;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Menu;
@@ -38,6 +36,8 @@ use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersVersionCheck.php';
+require_once __DIR__ . '/MitalteliRemindersRoutes.php';
+require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
 require_once __DIR__ . '/MitalteliRemindersSubscriptions.php';
 require_once __DIR__ . '/MitalteliRemindersFollows.php';
@@ -74,7 +74,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     use MitalteliRemindersCron;
 
     /** Sorts the module next to the author's other modules in the module list. */
-    private const TITLE_PREFIX = MitalteliRemindersVersionCheck::TITLE_PREFIX;
+    private const TITLE_PREFIX = "\u{26EE} "; # ⛮
 
     public const CUSTOM_AUTHOR = 'elysch';
     public const CUSTOM_VERSION = MitalteliRemindersVersionCheck::CUSTOM_VERSION;
@@ -142,7 +142,8 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
      */
     public function moduleUrl(string $action, array $parameters = []): string
     {
-        return route('module', ['module' => $this->name(), 'action' => $action] + $parameters);
+        // Route names change between webtrees versions: see MitalteliRemindersRoutes.
+        return MitalteliRemindersRoutes::moduleAction($this->name(), $action, $parameters);
     }
 
     /** The member's reminder settings page (also the POST target of the follow toggle). */
@@ -232,12 +233,18 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
             return null;
         }
 
-        return new Menu(
-            $this->title(),
-            $this->editUrl($tree),
-            'menu-reminders',
-            ['rel' => 'nofollow']
-        );
+        // A failure here must never break every page of the site (the menu is
+        // rendered by the theme on all of them): just hide the menu instead.
+        try {
+            return new Menu(
+                $this->title(),
+                $this->editUrl($tree),
+                'menu-reminders',
+                ['rel' => 'nofollow']
+            );
+        } catch (Throwable $e) {
+            return null;
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -381,12 +388,10 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     private function famousEntry(string $xref): ?array
     {
         try {
-            $row = DB::connection()->selectOne(
+            return MitalteliRemindersDb::selectRow(
                 'SELECT bio_en, bio_de, wiki_en, wiki_de FROM wt_famous_people WHERE xref = ? LIMIT 1',
                 [$xref]
             );
-
-            return $row === null ? null : (array) $row;
         } catch (Throwable $e) {
             return null;
         }
@@ -406,7 +411,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
             // 'login' alias + hardcoded route, which worked but loses any
             // additional query params on the original URL. Same fix pattern as
             // ForumModule + webtrees core AuthLoggedIn middleware.)
-            return redirect(route(LoginPage::class, [
+            return redirect(MitalteliRemindersRoutes::login([
                 'tree' => $tree->name(),
                 'url'  => (string) $request->getUri(),
             ]));
@@ -676,21 +681,11 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         // accented names.)
         $words = array_slice(preg_split('/\s+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 6);
 
-        $query = DB::table('name')
-            ->where('n_file', '=', $tree->id())
-            ->groupBy('n_id')
-            ->select('n_id')
-            ->orderByRaw('MIN(n_sort)')
-            ->limit(15);
-
-        foreach ($words as $word) {
-            $like = '%' . addcslashes($word, '\\%_') . '%';
-            $query->havingRaw('SUM(n_full LIKE ?) > 0', [$like]);
-        }
+        $xrefs = MitalteliRemindersDb::xrefsByNameWords($tree->id(), $words, 15);
 
         $individuals = [];
 
-        foreach ($query->pluck('n_id')->all() as $xref_match) {
+        foreach ($xrefs as $xref_match) {
             $individual = Registry::individualFactory()->make((string) $xref_match, $tree);
 
             if ($individual !== null) {

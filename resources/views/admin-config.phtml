@@ -2,8 +2,7 @@
 
 declare(strict_types=1);
 
-use Fisharebest\Webtrees\Http\RequestHandlers\ControlPanel;
-use Fisharebest\Webtrees\Http\RequestHandlers\ModulesAllPage;
+use Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersRoutes;
 use Fisharebest\Webtrees\I18N;
 
 /**
@@ -32,7 +31,7 @@ $mode_labels = [
 
 ?>
 
-<?= view('components/breadcrumbs', ['links' => [route(ControlPanel::class) => I18N::translate('Control panel'), route(ModulesAllPage::class) => I18N::translate('Modules'), $title]]) ?>
+<?= view('components/breadcrumbs', ['links' => [MitalteliRemindersRoutes::controlPanel() => I18N::translate('Control panel'), MitalteliRemindersRoutes::modulesAll() => I18N::translate('Modules'), $title]]) ?>
 
 <h1><?= e($title) ?></h1>
 
@@ -188,7 +187,7 @@ $mode_labels = [
     </div>
 
     <button type="submit" class="btn btn-primary"><?= I18N::translate('Save') ?></button>
-    <a class="btn btn-secondary" href="<?= e(route(ModulesAllPage::class)) ?>"><?= I18N::translate('Cancel') ?></a>
+    <a class="btn btn-secondary" href="<?= e(MitalteliRemindersRoutes::modulesAll()) ?>"><?= I18N::translate('Cancel') ?></a>
 </form>
 
 <script>

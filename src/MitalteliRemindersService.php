@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
 use Closure;
-use Fisharebest\Webtrees\DB;
 use Fisharebest\Webtrees\Fact;
 use Fisharebest\Webtrees\Family;
 use Fisharebest\Webtrees\I18N;
@@ -15,6 +14,8 @@ use Fisharebest\Webtrees\Services\CalendarService;
 use Fisharebest\Webtrees\Services\RelationshipService;
 use Fisharebest\Webtrees\Tree;
 use Throwable;
+
+require_once __DIR__ . '/MitalteliRemindersDb.php';
 
 /**
  * Builds a subscriber's event-reminder digest (HTML), or '' if there is nothing
@@ -369,13 +370,29 @@ class MitalteliRemindersService
     private static function accountEmails(Tree $tree): array
     {
         if (self::$account_emails === null) {
-            self::$account_emails = DB::table('user')
-                ->join('user_gedcom_setting', 'user_gedcom_setting.user_id', '=', 'user.user_id')
-                ->where('user_gedcom_setting.gedcom_id', '=', $tree->id())
-                ->where('user_gedcom_setting.setting_name', '=', 'gedcomid')
-                ->where('user.email', '<>', '')
-                ->pluck('user.email', 'user_gedcom_setting.setting_value')
-                ->all();
+            // Two plain lookups instead of a JOIN: the text columns of different tables can
+            // have different collations, and the query builders of webtrees 2.2 and 2.3 differ.
+            $links = MitalteliRemindersDb::rows(
+                'user_gedcom_setting',
+                ['gedcom_id' => $tree->id(), 'setting_name' => 'gedcomid'],
+                ['user_id', 'setting_value']
+            );
+
+            $emails = [];
+
+            foreach (array_chunk(array_values(array_unique(array_map(static fn (object $link): int => (int) $link->user_id, $links))), 500) as $chunk) {
+                foreach (MitalteliRemindersDb::rows('user', [], ['user_id', 'email'], [], ['user_id' => $chunk], ['email' => '']) as $user) {
+                    $emails[(int) $user->user_id] = (string) $user->email;
+                }
+            }
+
+            self::$account_emails = [];
+
+            foreach ($links as $link) {
+                if (isset($emails[(int) $link->user_id])) {
+                    self::$account_emails[(string) $link->setting_value] = $emails[(int) $link->user_id];
+                }
+            }
         }
 
         return self::$account_emails;

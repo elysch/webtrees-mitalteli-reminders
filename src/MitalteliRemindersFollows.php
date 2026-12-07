@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
-use Fisharebest\Webtrees\DB;
-
+require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
 
 /**
@@ -36,14 +35,7 @@ class MitalteliRemindersFollows
      */
     public function targets(string $gedid): array
     {
-        return DB::table(self::TABLE)
-            ->where('gedid', '=', $gedid)
-            ->orderBy('created')
-            ->orderBy('id')
-            ->pluck('target')
-            ->map(static fn (mixed $target): string => (string) $target)
-            ->values()
-            ->all();
+        return MitalteliRemindersDb::column(self::TABLE, 'target', ['gedid' => $gedid], ['created', 'id']);
     }
 
     /**
@@ -56,11 +48,7 @@ class MitalteliRemindersFollows
     {
         $map = [];
 
-        foreach (DB::table(self::TABLE)
-            ->where('gedid', '=', $gedid)
-            ->orderBy('created')
-            ->orderBy('id')
-            ->get(['target', 'days_ahead']) as $row) {
+        foreach (MitalteliRemindersDb::rows(self::TABLE, ['gedid' => $gedid], ['target', 'days_ahead'], ['created', 'id']) as $row) {
             $map[(string) $row->target] = $row->days_ahead === null ? null : max(0, min(7, (int) $row->days_ahead));
         }
 
@@ -70,23 +58,21 @@ class MitalteliRemindersFollows
     /** Set (0-7) or clear (null) the days ahead of one followed person. */
     public function setDays(string $gedid, string $target, ?int $days): void
     {
-        DB::table(self::TABLE)
-            ->where('gedid', '=', $gedid)
-            ->where('target', '=', $target)
-            ->update(['days_ahead' => $days === null ? null : max(0, min(7, $days))]);
+        MitalteliRemindersDb::update(
+            self::TABLE,
+            ['gedid' => $gedid, 'target' => $target],
+            ['days_ahead' => $days === null ? null : max(0, min(7, $days))]
+        );
     }
 
     /** Follow a birthday (no-op if already followed; UNIQUE(gedid,target)). */
     public function follow(string $gedid, string $target): void
     {
-        DB::table(self::TABLE)->updateOrInsert(['gedid' => $gedid, 'target' => $target], []);
+        MitalteliRemindersDb::insertIfMissing(self::TABLE, ['gedid' => $gedid, 'target' => $target]);
     }
 
     public function unfollow(string $gedid, string $target): void
     {
-        DB::table(self::TABLE)
-            ->where('gedid', '=', $gedid)
-            ->where('target', '=', $target)
-            ->delete();
+        MitalteliRemindersDb::delete(self::TABLE, ['gedid' => $gedid, 'target' => $target]);
     }
 }

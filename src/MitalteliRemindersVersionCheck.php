@@ -25,7 +25,7 @@ final class MitalteliRemindersVersionCheck
 {
     /** Sorts the module next to the author's other modules in the module list. */
     public const TITLE_PREFIX = "\u{26EE} "; # ⛮
-    public const CUSTOM_VERSION = '1.0.1';
+    public const CUSTOM_VERSION = '1.0.2';
     public const MODULE_NAME = 'Event reminders';
 
     public const MINIMUM_WEBTREES_VERSION = '2.2.6';

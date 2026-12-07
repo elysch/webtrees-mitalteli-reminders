@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
-use Fisharebest\Webtrees\DB;
-
+require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
 
 /**
  * Data layer for the event-reminder subscriptions.
  *
- * The table (mitalteli_reminders_subscriptions) is the module's own; it is
+ * The table (mitalteli_reminders_subs on every webtrees version; releases before
+ * the unification called it mitalteli_reminders_subscriptions on 2.2, and
+ * MitalteliRemindersSchema migrates and drops that one) is the module's own; it is
  * created on first use (see MitalteliRemindersSchema) and accessed through webtrees'
  * database layer, so it works with whatever database/prefix webtrees uses.
  *
@@ -22,7 +23,11 @@ require_once __DIR__ . '/MitalteliRemindersSchema.php';
  */
 class MitalteliRemindersSubscriptions
 {
-    private const TABLE = MitalteliRemindersSchema::SUBSCRIPTIONS;
+    /** Normally the unified table name; the old one only while a failed migration is retried (see MitalteliRemindersSchema). */
+    private function table(): string
+    {
+        return MitalteliRemindersSchema::subscriptions();
+    }
 
     public function __construct()
     {
@@ -61,10 +66,13 @@ class MitalteliRemindersSubscriptions
         $links = [];
 
         foreach (array_chunk($xrefs, 500) as $chunk) {
-            $rows = DB::table('user_gedcom_setting')
-                ->where('setting_name', '=', 'gedcomid')
-                ->whereIn('setting_value', $chunk)
-                ->get(['user_id', 'setting_value']);
+            $rows = MitalteliRemindersDb::rows(
+                'user_gedcom_setting',
+                ['setting_name' => 'gedcomid'],
+                ['user_id', 'setting_value'],
+                [],
+                ['setting_value' => $chunk]
+            );
 
             foreach ($rows as $row) {
                 $links[strtolower((string) $row->setting_value)][] = (int) $row->user_id;
@@ -75,16 +83,23 @@ class MitalteliRemindersSubscriptions
             return [];
         }
 
-        $users = DB::table('user')
-            ->whereIn('user_id', array_values(array_unique(array_merge(...array_values($links)))))
-            ->get(['user_id', 'user_name', 'real_name', 'email'])
-            ->keyBy('user_id');
+        $users = [];
+
+        foreach (MitalteliRemindersDb::rows(
+            'user',
+            [],
+            ['user_id', 'user_name', 'real_name', 'email'],
+            [],
+            ['user_id' => array_values(array_unique(array_merge(...array_values($links))))]
+        ) as $user) {
+            $users[(int) $user->user_id] = $user;
+        }
 
         $result = [];
 
         foreach ($subscriptions as $subscription) {
             foreach ($links[strtolower((string) $subscription['gedid'])] ?? [] as $user_id) {
-                $user = $users->get($user_id);
+                $user = $users[$user_id] ?? null;
 
                 if ($user === null) {
                     continue;
@@ -117,10 +132,10 @@ class MitalteliRemindersSubscriptions
     public function all(): array
     {
         return $this->withAccounts(
-            DB::table(self::TABLE)
-                ->get(['gedid', 'max_distance', 'days_ahead', 'include_deceased', 'include_marriages'])
-                ->map(static fn (object $row): array => (array) $row)
-                ->all()
+            array_map(
+                static fn (object $row): array => (array) $row,
+                MitalteliRemindersDb::rows($this->table(), [], ['gedid', 'max_distance', 'days_ahead', 'include_deceased', 'include_marriages'])
+            )
         );
     }
 
@@ -131,9 +146,11 @@ class MitalteliRemindersSubscriptions
      */
     public function find(string $xref): ?array
     {
-        $row = DB::table(self::TABLE)
-            ->where('gedid', '=', $xref)
-            ->first(['gedid', 'max_distance', 'days_ahead', 'include_deceased', 'include_marriages']);
+        $row = MitalteliRemindersDb::row(
+            $this->table(),
+            ['gedid' => $xref],
+            ['gedid', 'max_distance', 'days_ahead', 'include_deceased', 'include_marriages']
+        );
 
         return $row === null ? null : ($this->withAccounts([(array) $row])[0] ?? null);
     }
@@ -141,23 +158,21 @@ class MitalteliRemindersSubscriptions
     /** Add a subscription row if one does not already exist (gedid is UNIQUE). */
     public function subscribe(string $xref): void
     {
-        DB::table(self::TABLE)->updateOrInsert(['gedid' => $xref], []);
+        MitalteliRemindersDb::insertIfMissing($this->table(), ['gedid' => $xref]);
     }
 
     public function unsubscribe(string $xref): void
     {
-        DB::table(self::TABLE)->where('gedid', '=', $xref)->delete();
+        MitalteliRemindersDb::delete($this->table(), ['gedid' => $xref]);
     }
 
     public function updatePrefs(string $xref, int $days_ahead, int $max_distance, bool $include_deceased = false, bool $include_marriages = false): void
     {
-        DB::table(self::TABLE)
-            ->where('gedid', '=', $xref)
-            ->update([
-                'days_ahead'       => $days_ahead,
-                'max_distance'     => $max_distance,
-                'include_deceased' => $include_deceased ? 1 : 0,
-                'include_marriages' => $include_marriages ? 1 : 0,
-            ]);
+        MitalteliRemindersDb::update($this->table(), ['gedid' => $xref], [
+            'days_ahead'        => $days_ahead,
+            'max_distance'      => $max_distance,
+            'include_deceased'  => $include_deceased ? 1 : 0,
+            'include_marriages' => $include_marriages ? 1 : 0,
+        ]);
     }
 }
