@@ -9,17 +9,16 @@ use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Contracts\UserInterface;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Log;
-use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\CalendarService;
 use Fisharebest\Webtrees\Services\EmailService;
-use Fisharebest\Webtrees\Services\RelationshipService;
 use Fisharebest\Webtrees\Services\UserService;
 use Fisharebest\Webtrees\Site;
 use Fisharebest\Webtrees\Tree;
-use Fisharebest\Webtrees\Validator;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
+
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 
 /**
  * Cron endpoint of the ⛮ Event reminders module: POST-only, one subscriber per
@@ -47,7 +46,8 @@ use Throwable;
  */
 trait MitalteliRemindersCron
 {
-    private const REMINDER_XREF_PATTERN = '/^[A-Za-z0-9]{1,20}$/';
+    // (The constant REMINDER_XREF_PATTERN lives in MitalteliRemindersModule: constants in a
+    // trait need PHP 8.2, and this module runs on PHP 7.4 and later.)
 
     /** Module action "Cron", GET: hand out the session's CSRF token. */
     public function getCronAction(ServerRequestInterface $request): ResponseInterface
@@ -58,9 +58,10 @@ trait MitalteliRemindersCron
     /** Module action "Cron", POST: list subscribers, or run/preview one of them. */
     public function postCronAction(ServerRequestInterface $request): ResponseInterface
     {
-        $body       = Validator::parsedBody($request);
+        // Plain PSR-7 access: webtrees 2.0 has no Validator::string() with a default.
+        $body       = MitalteliRemindersCompat::body($request);
         $configured = (string) $this->getPreference('cron_token', '');
-        $supplied   = $body->string('token', '');
+        $supplied   = $this->cronField($body, 'token');
 
         if ($configured === '' || !hash_equals($configured, $supplied)) {
             Log::addAuthenticationLog('Event reminders cron: request rejected (missing or invalid token)');
@@ -68,13 +69,13 @@ trait MitalteliRemindersCron
             return $this->cronText('Forbidden', StatusCodeInterface::STATUS_FORBIDDEN);
         }
 
-        $action = $body->string('action', '');
+        $action = $this->cronField($body, 'action');
 
         if ($action === 'list') {
             return $this->cronList();
         }
 
-        $xref = $body->string('xref', '');
+        $xref = $this->cronField($body, 'xref');
 
         if (!in_array($action, ['run', 'preview'], true) || preg_match(self::REMINDER_XREF_PATTERN, $xref) !== 1) {
             return $this->cronText('Bad request', StatusCodeInterface::STATUS_BAD_REQUEST);
@@ -89,7 +90,7 @@ trait MitalteliRemindersCron
         try {
             $xrefs = [];
 
-            foreach ((new MitalteliReminderSubscriptions())->all() as $row) {
+            foreach ((new MitalteliRemindersSubscriptions())->all() as $row) {
                 $xref = (string) ($row['gedid'] ?? '');
 
                 if (preg_match(self::REMINDER_XREF_PATTERN, $xref) === 1) {
@@ -105,17 +106,20 @@ trait MitalteliRemindersCron
         }
     }
 
-    private function cronSubscriber(Validator $body, string $action, string $xref): ResponseInterface
+    /**
+     * @param array<string,mixed> $body
+     */
+    private function cronSubscriber(array $body, string $action, string $xref): ResponseInterface
     {
         try {
-            $row = (new MitalteliReminderSubscriptions())->find($xref);
+            $row = (new MitalteliRemindersSubscriptions())->find($xref);
 
             if ($row === null) {
                 return $this->cronLine("ERR   {$xref} — not subscribed");
             }
 
             /** @var UserService $user_service */
-            $user_service = Registry::container()->get(UserService::class);
+            $user_service = MitalteliRemindersCompat::service(UserService::class);
             $recipient    = $user_service->find((int) ($row['user_id'] ?? 0));
 
             if ($recipient === null) {
@@ -146,9 +150,10 @@ trait MitalteliRemindersCron
     }
 
     /**
-     * @param array<string,mixed> $row Subscription row joined to the user (MitalteliReminderSubscriptions::find)
+     * @param array<string,mixed> $body
+     * @param array<string,mixed> $row Subscription row joined to the user (MitalteliRemindersSubscriptions::find)
      */
-    private function cronAsSubscriber(Validator $body, UserInterface $recipient, array $row, string $xref, string $action): ResponseInterface
+    private function cronAsSubscriber(array $body, UserInterface $recipient, array $row, string $xref, string $action): ResponseInterface
     {
         // Fail closed: carry on only if the session really is the subscriber.
         if (Auth::id() !== $recipient->id()) {
@@ -178,7 +183,7 @@ trait MitalteliRemindersCron
         $language = $recipient->getPreference('language', '');
         $default  = (string) Site::getPreference('LANGUAGE');
         $lang     = $language !== '' ? $language : ($default !== '' ? $default : 'en-US');
-        $override = $body->string('lang', '');
+        $override = $this->cronField($body, 'lang');
 
         if ($action === 'preview' && preg_match('/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?$/', $override) === 1) {
             $lang = $override;
@@ -186,11 +191,13 @@ trait MitalteliRemindersCron
 
         $this->applyLocale($lang);
 
-        $service = new MitalteliReminderService(
-            Registry::container()->get(CalendarService::class),
-            Registry::container()->get(RelationshipService::class),
+        $service = new MitalteliRemindersService(
+            MitalteliRemindersCompat::service(CalendarService::class),
+            MitalteliRemindersCompat::relationshipService(),
             $this->name(),
-            fn (Tree $t): string => $this->editUrl($t)
+            function (Tree $t): string {
+                return $this->editUrl($t);
+            }
         );
 
         $html = $service->digestHtml($tree, $xref, $ahead, $dist, $dec, $mar);
@@ -205,7 +212,7 @@ trait MitalteliRemindersCron
             return $this->cronLine("skip  {$xref} <{$to}> — no events in range");
         }
 
-        if ($body->integer('send', 0) !== 1) {
+        if ($this->cronField($body, 'send') !== '1') {
             return $this->cronLine("PREVIEW {$xref} <{$to}> [{$lang}] — digest built ok (dry run, no mail)");
         }
 
@@ -218,12 +225,12 @@ trait MitalteliRemindersCron
         $brand   = trim((string) $this->getPreference('email_subject_prefix', ''));
         $subject = $brand !== '' ? $brand . ' ' . I18N::translate('Event reminders') : I18N::translate('Event reminders');
         $text    = strip_tags(str_replace(['<br>', '<br/>', '<br />'], "\n", $html));
-        $from    = new MitalteliReminderSender(
+        $from    = new MitalteliRemindersSender(
             (string) $this->getPreference('email_from', ''),
             (string) $this->getPreference('email_from_name', '')
         );
 
-        $ok = Registry::container()->get(EmailService::class)->send($from, $recipient, $from, $subject, $text, $html);
+        $ok = MitalteliRemindersCompat::service(EmailService::class)->send($from, $recipient, $from, $subject, $text, $html);
 
         return $this->cronLine(($ok ? 'SENT  ' : 'FAIL  ') . "{$xref} <{$to}> ({$name})");
     }
@@ -244,6 +251,16 @@ trait MitalteliRemindersCron
             ->withHeader('content-type', 'text/plain; charset=UTF-8')
             ->withHeader('cache-control', 'no-store')
             ->withHeader('x-content-type-options', 'nosniff');
+    }
+
+    /**
+     * One POST field as a string ('' when it is missing or not a plain string).
+     *
+     * @param array<string,mixed> $body
+     */
+    private function cronField(array $body, string $name): string
+    {
+        return is_string($body[$name] ?? null) ? $body[$name] : '';
     }
 
     /** Values from the database/exceptions must not be able to forge extra log lines. */

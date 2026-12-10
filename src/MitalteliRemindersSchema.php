@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
-use Fisharebest\Database\Schema\MigrationMode;
 use Fisharebest\Webtrees\DB;
 use Fisharebest\Webtrees\Log;
 use Illuminate\Database\Schema\Blueprint;
@@ -14,6 +13,7 @@ use RuntimeException;
 use stdClass;
 use Throwable;
 
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersMigrationLog.php';
 
@@ -36,10 +36,12 @@ require_once __DIR__ . '/MitalteliRemindersMigrationLog.php';
  * VERIFIED ONCE. After a successful check a marker is stored in site_setting, so
  * later requests cost a single primary-key lookup. recheck() clears it.
  *
- * TWO DATABASE LAYERS. webtrees 2.2 uses Illuminate (Blueprint); webtrees 2.3 uses
- * fisharebest/database, where a schema is described as data and applied with
- * DB::migrate(). The 2.2 code path below is unchanged; 2.3 has its own (see
- * verifyModern()). Which one runs is decided by MitalteliRemindersDb::modern().
+ * TWO DATABASE LAYERS. webtrees 2.0, 2.1 and 2.2 use Illuminate (Blueprint); webtrees
+ * 2.3 uses fisharebest/database, where a schema is described as data and applied with
+ * DB::migrate(). The Illuminate code path below is the same on 2.0, 2.1 and 2.2 (the
+ * only differences are hidden behind MitalteliRemindersDb::manager(), ::prefix() and
+ * ::driverName()); 2.3 has its own (see verifyModern() and MitalteliRemindersSchemaModern,
+ * the only place that needs PHP 8). Which one runs is decided by MitalteliRemindersDb::modern().
  * On 2.3 the text columns are utf8mb4_bin like the core's, so there is no
  * collation to align; DB::migrate() also converts the tables created by an
  * earlier 2.2 install (tinyint/timestamp/other collation) the first time 2.3 runs.
@@ -159,6 +161,8 @@ final class MitalteliRemindersSchema
     private static function verify(): bool
     {
         if (MitalteliRemindersDb::modern()) {
+            require_once __DIR__ . '/MitalteliRemindersSchemaModern.php';
+
             return self::verifyModern();
         }
 
@@ -179,15 +183,7 @@ final class MitalteliRemindersSchema
 
         try {
             MitalteliRemindersDb::outsideTransaction(static function () use (&$clean): void {
-                DB::migrate(
-                    target: self::modernSchema(),
-                    mode: new MigrationMode(
-                        strict_not_null: false,
-                        drop_orphan_columns: false,
-                        drop_orphan_tables: false,
-                    ),
-                    execute: true,
-                );
+                MitalteliRemindersSchemaModern::migrate();
 
                 $clean = self::migrateLegacyNames();
             });
@@ -220,55 +216,6 @@ final class MitalteliRemindersSchema
             // Usable as they are; no marker, so it is tried again later.
             return false;
         }
-    }
-
-    /**
-     * The module's tables as a webtrees 2.3 schema (names without prefix; the library adds it).
-     *
-     * Same columns as the 2.2 tables, with names the library accepts (31 characters at
-     * most, indexes included). Differences forced by the library: flags are
-     * INTEGER (no tinyint/boolean), `days_ahead` of a follow is INTEGER (no unsigned
-     * tinyint; the code clamps it to 0-7), and `created` is a nullable DATETIME that
-     * the code fills in (no CURRENT_TIMESTAMP default).
-     */
-    private static function modernSchema(): \Fisharebest\Database\Schema\Schema
-    {
-        return DB::schema(tables: [
-            DB::table(
-                name: self::SUBSCRIPTIONS,
-                columns: [
-                    DB::integer(name: 'id')->autoIncrement()->notNull(),
-                    DB::varchar(name: 'gedid', length: 20)->notNull(),
-                    // max_distance 0 == no relationship-distance limit (the digest convention).
-                    DB::integer(name: 'days_ahead')->notNull()->default(1),
-                    DB::integer(name: 'max_distance')->notNull()->default(0),
-                    DB::integer(name: 'include_deceased')->notNull()->default(0),
-                    DB::integer(name: 'include_marriages')->notNull()->default(0),
-                    DB::datetime(name: 'created')->null(),
-                ],
-                primary_key: DB::primaryKey(columns: ['id']),
-                indexes: [
-                    DB::unique(name: 'mt_reminders_subs_gedid_ux', columns: ['gedid']),
-                ],
-            ),
-            DB::table(
-                name: self::FOLLOWS,
-                columns: [
-                    DB::integer(name: 'id')->autoIncrement()->notNull(),
-                    DB::varchar(name: 'gedid', length: 20)->notNull(),
-                    DB::varchar(name: 'target', length: 20)->notNull(),
-                    // Days ahead for this followed person; NULL = the subscriber's general setting.
-                    DB::integer(name: 'days_ahead')->null(),
-                    DB::datetime(name: 'created')->null(),
-                ],
-                primary_key: DB::primaryKey(columns: ['id']),
-                indexes: [
-                    // Also serves the lookups by gedid alone; the library rejects a second
-                    // index on a left prefix of it (the 2.2 table had one, migrate drops it).
-                    DB::unique(name: 'mt_reminders_follows_ux', columns: ['gedid', 'target']),
-                ],
-            ),
-        ]);
     }
 
     /**
@@ -470,10 +417,18 @@ final class MitalteliRemindersSchema
         }
     }
 
+    /** Illuminate's schema builder (webtrees 2.0 - 2.2 only). */
+    private static function schema(): object
+    {
+        $manager = MitalteliRemindersDb::manager();
+
+        return $manager::schema();
+    }
+
     /** Does a table (name without prefix) exist? */
     private static function tableExists(string $table): bool
     {
-        return MitalteliRemindersDb::modern() ? DB::hasTable($table) : DB::schema()->hasTable($table);
+        return MitalteliRemindersDb::modern() ? DB::hasTable($table) : self::schema()->hasTable($table);
     }
 
     /**
@@ -491,7 +446,7 @@ final class MitalteliRemindersSchema
                 throw new RuntimeException('DROP TABLE failed.');
             }
         } else {
-            DB::schema()->dropIfExists($table);
+            self::schema()->dropIfExists($table);
         }
 
         if (self::tableExists($table)) {
@@ -506,10 +461,10 @@ final class MitalteliRemindersSchema
             throw new RuntimeException('This webtrees version does not tell the table prefix; drop the table "' . $table . '" by hand.');
         }
 
-        $full = (string) DB::prefix($table);
+        $full = MitalteliRemindersDb::prefix($table);
 
         // Never drop something that is not the table asked for.
-        if (!str_ends_with($full, $table)) {
+        if (!MitalteliRemindersCompat::endsWith($full, $table)) {
             throw new RuntimeException('Unexpected prefixed name for the table "' . $table . '"; drop it by hand.');
         }
 
@@ -523,12 +478,20 @@ final class MitalteliRemindersSchema
             throw new InvalidArgumentException('Unexpected characters in a table name.');
         }
 
-        return match ((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
-            'mysql'         => '`' . $name . '`',
-            'pgsql', 'sqlite' => '"' . $name . '"',
-            'sqlsrv'        => '[' . $name . ']',
-            default         => throw new RuntimeException('Unsupported database driver for DROP TABLE.'),
-        };
+        switch ((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)) {
+            case 'mysql':
+                return '`' . $name . '`';
+
+            case 'pgsql':
+            case 'sqlite':
+                return '"' . $name . '"';
+
+            case 'sqlsrv':
+                return '[' . $name . ']';
+
+            default:
+                throw new RuntimeException('Unsupported database driver for DROP TABLE.');
+        }
     }
 
     /**
@@ -536,7 +499,7 @@ final class MitalteliRemindersSchema
      */
     private static function verifyLegacy(): bool
     {
-        $schema   = DB::schema();
+        $schema   = self::schema();
         $encoding = self::coreEncoding();
 
         $missing    = [];
@@ -582,13 +545,13 @@ final class MitalteliRemindersSchema
             }
 
             if ($needs_marriages) {
-                DB::schema()->table(self::SUBSCRIPTIONS, static function (Blueprint $table): void {
+                self::schema()->table(self::SUBSCRIPTIONS, static function (Blueprint $table): void {
                     $table->boolean('include_marriages')->default(false);
                 });
             }
 
             if ($needs_follow_days) {
-                DB::schema()->table(self::FOLLOWS, static function (Blueprint $table): void {
+                self::schema()->table(self::FOLLOWS, static function (Blueprint $table): void {
                     $table->unsignedTinyInteger('days_ahead')->nullable();
                 });
             }
@@ -610,7 +573,7 @@ final class MitalteliRemindersSchema
      */
     private static function coreEncoding(): ?array
     {
-        if (!in_array(DB::driverName(), ['mysql', 'mariadb'], true)) {
+        if (!in_array(MitalteliRemindersDb::driverName(), ['mysql', 'mariadb'], true)) {
             return null;
         }
 
@@ -632,7 +595,7 @@ final class MitalteliRemindersSchema
         try {
             $row = MitalteliRemindersDb::connection()->selectOne(
                 'SELECT TABLE_COLLATION AS collation_name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = LOWER(?)',
-                [DB::prefix($table)]
+                [MitalteliRemindersDb::prefix($table)]
             );
 
             return $row === null ? '' : strtolower((string) $row->collation_name);
@@ -649,7 +612,7 @@ final class MitalteliRemindersSchema
         try {
             if ($name === self::SUBSCRIPTIONS) {
                 // max_distance 0 == no relationship-distance limit (the digest convention).
-                DB::schema()->create($name, static function (Blueprint $table) use ($name, $encoding): void {
+                self::schema()->create($name, static function (Blueprint $table) use ($name, $encoding): void {
                     if ($encoding !== null) {
                         $table->charset   = $encoding['charset'];
                         $table->collation = $encoding['collation'];
@@ -663,10 +626,10 @@ final class MitalteliRemindersSchema
                     $table->boolean('include_marriages')->default(false);
                     $table->timestamp('created')->useCurrent();
 
-                    $table->unique('gedid', DB::prefix($name . '_gedid_unique'));
+                    $table->unique('gedid', MitalteliRemindersDb::prefix($name . '_gedid_unique'));
                 });
             } else {
-                DB::schema()->create($name, static function (Blueprint $table) use ($name, $encoding): void {
+                self::schema()->create($name, static function (Blueprint $table) use ($name, $encoding): void {
                     if ($encoding !== null) {
                         $table->charset   = $encoding['charset'];
                         $table->collation = $encoding['collation'];
@@ -679,13 +642,13 @@ final class MitalteliRemindersSchema
                     $table->unsignedTinyInteger('days_ahead')->nullable();
                     $table->timestamp('created')->useCurrent();
 
-                    $table->unique(['gedid', 'target'], DB::prefix($name . '_follow_unique'));
-                    $table->index('gedid', DB::prefix($name . '_gedid_index'));
+                    $table->unique(['gedid', 'target'], MitalteliRemindersDb::prefix($name . '_follow_unique'));
+                    $table->index('gedid', MitalteliRemindersDb::prefix($name . '_gedid_index'));
                 });
             }
         } catch (Throwable $e) {
             // A concurrent first request may have created it a moment ago.
-            if (!DB::schema()->hasTable($name)) {
+            if (!self::schema()->hasTable($name)) {
                 throw $e;
             }
         }
@@ -703,7 +666,7 @@ final class MitalteliRemindersSchema
         try {
             MitalteliRemindersDb::connection()->statement(sprintf(
                 'ALTER TABLE `%s` CONVERT TO CHARACTER SET %s COLLATE %s',
-                str_replace('`', '``', DB::prefix($name)),
+                str_replace('`', '``', MitalteliRemindersDb::prefix($name)),
                 $encoding['charset'],
                 $encoding['collation']
             ));

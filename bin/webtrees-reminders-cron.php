@@ -31,8 +31,8 @@
  * usually mailed by cron) that detail is withheld, because a server error page can
  * leak paths, versions or configuration to a mailbox.
  *
- * Requires PHP 8.1+ with the "openssl" extension (for https). No other
- * dependency: it does not need curl, wget or a shell.
+ * Requires PHP 7.4+ (the same PHP as the module) with the "openssl" extension (for
+ * https). No other dependency: it does not need curl, wget or a shell.
  */
 
 declare(strict_types=1);
@@ -45,7 +45,12 @@ if (PHP_SAPI !== 'cli') {
 
 const WEBTREES_REMINDERS_XREF_PATTERN = '/^[A-Za-z0-9]{1,20}$/';
 
-function fail(string $message, int $code = 2): never
+/**
+ * Print a message to STDERR and stop.
+ *
+ * @return void Never returns: it ends the script.
+ */
+function fail(string $message, int $code = 2): void
 {
     fwrite(STDERR, $message . "\n");
     exit($code);
@@ -139,17 +144,39 @@ function request(string $method, string $url, array $cookies = [], ?string $body
  */
 function hint(int $status): string
 {
-    return match (true) {
-        $status === 0 => 'no HTTP response: check the host name, the network, the firewall and the TLS certificate (on Windows PHP needs openssl.cafile set in php.ini)',
-        $status >= 301 && $status <= 308 => 'redirect: CRON_URL is probably wrong (http instead of https, a missing sub-folder, a language/login redirect) or webtrees rejected the CSRF token; copy "Cron endpoint" again from the module settings',
-        $status === 400 => 'bad request: the module rejected the request fields',
-        $status === 403 => 'forbidden: CRON_TOKEN is wrong, was regenerated, or no token is set in the module settings (or a firewall/bot blocker rejected the client)',
-        $status === 404 => 'not found: CRON_URL is wrong or the module is disabled; the URL changed in version 1.1.0, so copy "Cron endpoint" again from the module settings',
-        $status === 405 || $status === 406 => 'the web server or webtrees refused this kind of request: check the URL and any bot blocker/firewall rules',
-        $status === 429 => 'too many requests: a rate limiter is throttling the cron',
-        $status >= 500 => 'server error: look at the webtrees log (Control panel > Website logs) and the web server error log',
-        default => 'unexpected status',
-    };
+    if ($status === 0) {
+        return 'no HTTP response: check the host name, the network, the firewall and the TLS certificate (on Windows PHP needs openssl.cafile set in php.ini)';
+    }
+
+    if ($status >= 301 && $status <= 308) {
+        return 'redirect: CRON_URL is probably wrong (http instead of https, a missing sub-folder, a language/login redirect) or webtrees rejected the CSRF token; copy "Cron endpoint" again from the module settings';
+    }
+
+    if ($status === 400) {
+        return 'bad request: the module rejected the request fields';
+    }
+
+    if ($status === 403) {
+        return 'forbidden: CRON_TOKEN is wrong, was regenerated, or no token is set in the module settings (or a firewall/bot blocker rejected the client)';
+    }
+
+    if ($status === 404) {
+        return 'not found: CRON_URL is wrong or the module is disabled; the URL changed in version 1.1.0, so copy "Cron endpoint" again from the module settings';
+    }
+
+    if ($status === 405 || $status === 406) {
+        return 'the web server or webtrees refused this kind of request: check the URL and any bot blocker/firewall rules';
+    }
+
+    if ($status === 429) {
+        return 'too many requests: a rate limiter is throttling the cron';
+    }
+
+    if ($status >= 500) {
+        return 'server error: look at the webtrees log (Control panel > Website logs) and the web server error log';
+    }
+
+    return 'unexpected status';
 }
 
 /**
@@ -273,7 +300,7 @@ if ($token === '') {
     fail("CRON_TOKEN is missing in {$config_file}");
 }
 
-if (str_contains($token, '<<<') || str_contains($token, 'PASTE')) {
+if (strpos($token, '<<<') !== false || strpos($token, 'PASTE') !== false) {
     fail("CRON_TOKEN in {$config_file} is still the placeholder: paste the token that the module settings page showed when it was generated (generate a new one there if it was lost)");
 }
 
@@ -284,7 +311,7 @@ if (preg_match('/^[A-Za-z0-9_-]{32,128}$/', $token) !== 1) {
 // The token travels in the body: never over plain HTTP (unless explicitly allowed, e.g. a local test).
 $insecure = $config['ALLOW_INSECURE_HTTP'] ?? (getenv('ALLOW_INSECURE_HTTP') ?: '0');
 
-if (!str_starts_with($url, 'https://') && $insecure !== '1') {
+if (strncmp($url, 'https://', 8) !== 0 && $insecure !== '1') {
     fail('refusing a non-HTTPS CRON_URL (set ALLOW_INSECURE_HTTP=1 only for local tests)');
 }
 

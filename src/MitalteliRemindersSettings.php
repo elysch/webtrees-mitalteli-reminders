@@ -7,14 +7,14 @@ namespace Mitalteli\Webtrees\Util\EventReminders;
 use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Contracts\UserInterface;
 use Fisharebest\Webtrees\FlashMessages;
-use Fisharebest\Webtrees\Http\Exceptions\HttpAccessDeniedException;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Log;
-use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\TreeService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
+
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 
 /**
  * Administration page + sidebar display mode for the ⛮ Event reminders module.
@@ -38,7 +38,8 @@ use Throwable;
  */
 trait MitalteliRemindersSettings
 {
-    private const REMINDER_MAX_RECIPIENTS = 100;
+    // (The constant REMINDER_MAX_RECIPIENTS lives in MitalteliRemindersModule: constants
+    // in a trait need PHP 8.2, and this module runs on PHP 7.4 and later.)
 
     /** @return array<int,string> */
     public function sidebarModes(): array
@@ -88,17 +89,22 @@ trait MitalteliRemindersSettings
      */
     protected function renderReminderSidebar(array $vars, string $mode): string
     {
-        return match ($mode) {
-            'compact'   => view($this->name() . '::sidebar-compact', $vars),
-            'collapsed' => view($this->name() . '::sidebar', $vars + ['collapsed' => true]),
-            default     => view($this->name() . '::sidebar', $vars),
-        };
+        switch ($mode) {
+            case 'compact':
+                return view($this->name() . '::sidebar-compact', $vars);
+
+            case 'collapsed':
+                return view($this->name() . '::sidebar', $vars + ['collapsed' => true]);
+
+            default:
+                return view($this->name() . '::sidebar', $vars);
+        }
     }
 
     private function requireReminderAdmin(): void
     {
         if (!Auth::isAdmin()) {
-            throw new HttpAccessDeniedException();
+            throw MitalteliRemindersCompat::accessDenied();
         }
     }
 
@@ -109,7 +115,7 @@ trait MitalteliRemindersSettings
         $this->layout = 'layouts/administration';
 
         /** @var TreeService $tree_service */
-        $tree_service = Registry::container()->get(TreeService::class);
+        $tree_service = MitalteliRemindersCompat::service(TreeService::class);
 
         $trees = [];
         foreach ($tree_service->all() as $tree) {
@@ -153,10 +159,12 @@ trait MitalteliRemindersSettings
         $this->requireReminderAdmin();
 
         $params = (array) $request->getParsedBody();
-        $str    = static fn (string $key): string => is_string($params[$key] ?? null) ? trim($params[$key]) : '';
+        $str    = static function (string $key) use ($params): string {
+            return is_string($params[$key] ?? null) ? trim($params[$key]) : '';
+        };
 
         /** @var TreeService $tree_service */
-        $tree_service = Registry::container()->get(TreeService::class);
+        $tree_service = MitalteliRemindersCompat::service(TreeService::class);
 
         $errors    = [];
         $values    = [];
@@ -285,7 +293,7 @@ trait MitalteliRemindersSettings
     {
         try {
             return $this->moduleUrl('Cron');
-        } catch (Throwable) {
+        } catch (Throwable $e) {
             return '';
         }
     }

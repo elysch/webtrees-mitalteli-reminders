@@ -11,11 +11,12 @@ use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\CalendarService;
-use Fisharebest\Webtrees\Services\RelationshipService;
 use Fisharebest\Webtrees\Tree;
 use Throwable;
 
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
+require_once __DIR__ . '/MitalteliRemindersRelationships.php';
 
 /**
  * Builds a subscriber's event-reminder digest (HTML), or '' if there is nothing
@@ -28,16 +29,24 @@ class MitalteliRemindersService
     public const TYPE_BIRTHDAY = 'BIRT';
     public const TYPE_MARRIAGE = 'MARR';
 
-    private CalendarService $calendar;
-    private MitalteliRemindersRelationships $relationships;
-    private string $view_namespace;
+    /** @var CalendarService */
+    private $calendar;
+
+    /** @var MitalteliRemindersRelationships */
+    private $relationships;
+
+    /** @var string */
+    private $view_namespace;
 
     /** @var Closure(Tree):string Builds the URL of the member's reminder settings page. */
-    private Closure $manage_url;
+    private $manage_url;
 
+    /**
+     * @param object|null $relationship_service MitalteliRemindersCompat::relationshipService() (null on webtrees 2.0)
+     */
     public function __construct(
         CalendarService $calendar,
-        RelationshipService $relationship_service,
+        ?object $relationship_service,
         string $view_namespace,
         Closure $manage_url
     ) {
@@ -72,7 +81,7 @@ class MitalteliRemindersService
         $distances     = $this->relationships->distancesFrom($subscriber, $effective_max);
         $followed      = $this->followedTargets($xref);
 
-        $now      = Registry::timestampFactory()->now();
+        $now      = MitalteliRemindersCompat::now();
         $sections = [];
 
         // A followed person may have their own, longer window than the general one.
@@ -147,7 +156,7 @@ class MitalteliRemindersService
         $distances     = $this->relationships->distancesFrom($subscriber, $effective_max);
         $followed      = $this->followedTargets($xref);
 
-        $now  = Registry::timestampFactory()->now();
+        $now  = MitalteliRemindersCompat::now();
         $rows = [];
 
         // Per-day walk (mirrors digestHtml) so each event's day offset — and thus
@@ -353,11 +362,11 @@ class MitalteliRemindersService
     /** The date of the original event as plain text (no markup). */
     private function originalDate(Fact $fact, Tree $tree): string
     {
-        return trim(strip_tags($fact->date()->display($tree, null, true)));
+        return trim(strip_tags(MitalteliRemindersCompat::displayDate($fact->date(), $tree)));
     }
 
     /** @var array<string,string>|null xref => linked account email; cached per request. */
-    private static ?array $account_emails = null;
+    private static $account_emails = null;
 
     /**
      * Map of individual XREF => linked user-account email, for every webtrees
@@ -415,7 +424,7 @@ class MitalteliRemindersService
             return I18N::translate('Tomorrow');
         }
 
-        return Registry::timestampFactory()->now()->addDays($days)->isoFormat('dddd, LL');
+        return MitalteliRemindersCompat::now()->addDays($days)->isoFormat('dddd, LL');
     }
 
     /**

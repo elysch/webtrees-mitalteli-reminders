@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
-use Fisharebest\Webtrees\Registry;
-use Fisharebest\Webtrees\Validator;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
+
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 
 /**
  * URLs of webtrees' own pages (control panel, module list, login, module
@@ -27,7 +27,7 @@ final class MitalteliRemindersRoutes
     private const NS_CONTROLLERS = 'Fisharebest\\Webtrees\\Http\\Controllers\\';
 
     /** @var array<string,string> first route name that worked, per candidate list */
-    private static array $working = [];
+    private static $working = [];
 
     public static function moduleAction(string $module, string $action, array $parameters = []): string
     {
@@ -78,7 +78,7 @@ final class MitalteliRemindersRoutes
 
         foreach ($candidates as $name) {
             // A class-like name that does not exist in this webtrees: skip it.
-            if (str_contains($name, '\\') && !class_exists($name)) {
+            if (MitalteliRemindersCompat::contains($name, '\\') && !class_exists($name)) {
                 continue;
             }
 
@@ -100,8 +100,8 @@ final class MitalteliRemindersRoutes
     private static function handBuilt(string $template, array $parameters): string
     {
         try {
-            $request  = Registry::container()->get(ServerRequestInterface::class);
-            $base_url = Validator::attributes($request)->string('base_url');
+            $request  = MitalteliRemindersCompat::service(ServerRequestInterface::class);
+            $base_url = MitalteliRemindersCompat::attribute($request, 'base_url');
 
             $path = preg_replace_callback(
                 '/\{(\/?)(\w+)\}/',

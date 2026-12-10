@@ -2,7 +2,9 @@ Module for webtrees genealogy software: Event Reminders.
 ===============================================================
 
 [![Latest Release](https://img.shields.io/github/release/elysch/webtrees-mitalteli-reminders.svg)][1]
-[![webtrees major version](https://img.shields.io/badge/webtrees-v2.2.6-green)][2]
+[![webtrees major version](https://img.shields.io/badge/webtrees-v2.0.x-green)][2]
+[![webtrees major version](https://img.shields.io/badge/webtrees-v2.1.x-green)][2]
+[![webtrees major version](https://img.shields.io/badge/webtrees-v2.2.x-green)][2]
 [![webtrees major version](https://img.shields.io/badge/webtrees-v2.3.x-green)][2]
 [![Downloads](https://img.shields.io/github/downloads/elysch/webtrees-mitalteli-reminders/total.svg)]()
 [![image](https://img.shields.io/github/downloads/elysch/webtrees-mitalteli-reminders/latest/total)][1]
@@ -58,11 +60,27 @@ Spanish (`resources/lang/<language>.php`, one file per language).
 Requirements
 ---------------
 
-- webtrees 2.2.6 or newer, including the 2.3 development line (PHP 8.3+, as webtrees requires).
+- webtrees 2.0, 2.1, 2.2 (2.2.6 or newer recommended) or the 2.3 development line.
+- PHP 7.4 or newer. webtrees 2.0.x also runs on PHP 7.1 – 7.3, but this module does
+  not: on those versions it stays unloaded and shows a message instead of failing.
+  (webtrees 2.1 needs PHP 7.4+, 2.2 needs PHP 8.2+ and 2.3 needs PHP 8.3+ anyway.)
+
+What differs between the webtrees versions is handled inside the module, so the same
+files run everywhere:
+
+| | 2.0 | 2.1 | 2.2 | 2.3 |
+|---|---|---|---|---|
+| Database layer | Illuminate | Illuminate | Illuminate | fisharebest/database |
+| Relationship names | `Functions::getRelationship*` | `RelationshipService` | `RelationshipService` | `RelationshipService` |
+| Services / request values | `app()`, request attributes | `app()`, `Validator` | `Registry::container()`, `Validator` | same as 2.2 |
+
+(`src/MitalteliRemindersCompat.php` holds the differences; the only files that need PHP 8,
+`MitalteliRemindersModernDb.php` and `MitalteliRemindersSchemaModern.php`, are loaded on
+webtrees 2.3 only.)
 
 The module registers no routes of its own: every page is a *module action* served
 by webtrees' built-in module route (`/module/_mitalteli-reminders_/<Action>[/<tree>]`),
-the part of the routing API that is the same in 2.2 and 2.3.
+the part of the routing API that is the same in every supported webtrees version.
 
 Installation & upgrading
 ------------------------
@@ -116,7 +134,7 @@ counts, conflicts, errors, plus module/webtrees versions) and, as a one-line sum
 ### Reverting the table-name migration
 
 Only needed if you want to go back to a release that uses `mitalteli_reminders_subscriptions`
-(webtrees 2.2.x). On webtrees 2.3 the older releases already used
+(webtrees 2.0 – 2.2). On webtrees 2.3 the older releases already used
 `mitalteli_reminders_subs`, so there is nothing to revert there: just install the older
 release.
 
@@ -216,7 +234,7 @@ one on every POST). `POST <cron endpoint>` takes these form fields:
 | `send` | `1` to really send; anything else is a **dry run** (`run`) |
 | `lang` | language tag to render the preview in (`preview`) |
 
-`bin/webtrees-reminders-cron.php` does all of this (PHP 8.1+ CLI with the `openssl`
+`bin/webtrees-reminders-cron.php` does all of this (PHP 7.4+ CLI with the `openssl`
 extension; no curl/wget needed), without ever putting a secret on a command line.
 
 ### Step 1 — get the two values from the module settings
@@ -257,7 +275,7 @@ else, set the `WEBTREES_REMINDERS_CONFIG` environment variable.
 
 ### Step 2 — Windows
 
-1. Install PHP 8.1+ for Windows and enable `extension=openssl` in `php.ini`. For
+1. Install PHP 7.4+ for Windows and enable `extension=openssl` in `php.ini`. For
    HTTPS also set `openssl.cafile` to a CA bundle (e.g. `cacert.pem`), otherwise
    the certificate check fails.
 2. Copy `bin\webtrees-reminders-cron.php` to a folder such as `C:\webtrees-reminders\`.

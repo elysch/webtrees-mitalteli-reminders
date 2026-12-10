@@ -51,7 +51,7 @@ use Fisharebest\Webtrees\Tree;
                     <span style="margin-left: 4px; color: #888;" title="<?= e(I18N::translate('Deceased')) ?>">&#10013;</span>
                 <?php endif ?>
                 <div style="margin-left: 16px; color: #444;">
-                    <?= e(strip_tags($fact->date()->display($tree, null, true))) ?>
+                    <?= e(strip_tags(\Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersCompat::displayDate($fact->date(), $tree))) ?>
                     <?php if ($anniv > 0) : ?>
                         (<?= $anniv ?> <?= e($anniv === 1 ? I18N::translate('year') : I18N::translate('years')) ?>)
                     <?php endif ?>

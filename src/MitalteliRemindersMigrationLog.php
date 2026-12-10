@@ -132,11 +132,22 @@ final class MitalteliRemindersMigrationLog
 
             $data = Registry::filesystem()->data();
 
-            if (!$data->fileExists(self::DIRECTORY . '/.htaccess')) {
+            // Flysystem 3 (webtrees 2.1+) has fileExists(); Flysystem 1 (webtrees 2.0) has has().
+            $exists = method_exists($data, 'fileExists')
+                ? $data->fileExists(self::DIRECTORY . '/.htaccess')
+                : $data->has(self::DIRECTORY . '/.htaccess');
+
+            if (!$exists) {
                 $data->write(self::DIRECTORY . '/.htaccess', self::HTACCESS);
             }
 
-            $data->write($this->path(), $json . "\n");
+            // Flysystem 3 (webtrees 2.1+) write() overwrites; Flysystem 1 (webtrees 2.0) refuses to
+            // overwrite an existing file with write() and offers put() (write or update) for it.
+            if (method_exists($data, 'fileExists')) {
+                $data->write($this->path(), $json . "\n");
+            } else {
+                $data->put($this->path(), $json . "\n");
+            }
         } catch (Throwable $e) {
             throw new RuntimeException('Cannot write the migration journal ' . $this->path() . ': ' . $e->getMessage(), 0, $e);
         }

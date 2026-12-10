@@ -9,6 +9,8 @@ use Fisharebest\Webtrees\DB;
 use InvalidArgumentException;
 use stdClass;
 
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
+
 /**
  * Database access that works on webtrees 2.2.x AND 2.3.
  *
@@ -32,18 +34,70 @@ use stdClass;
  * Column names and table names passed here are always constants of this module,
  * never user input. Every VALUE is sent as a bound parameter by both libraries.
  *
+ * webtrees 2.0 and 2.1 use Illuminate too (2.0: Capsule's Manager directly, 2.1: the
+ * webtrees DB class that extends it), so they share the 2.2 code path: manager().
+ *
+ * This file must stay parseable by PHP 7.4 (webtrees 2.0.x runs on it). Everything
+ * written with PHP 8 syntax (named arguments) for fisharebest/database lives in
+ * MitalteliRemindersModernDb, which is only loaded on webtrees 2.3.
+ *
  * Nothing in this class is evaluated until it is called, so it can be loaded on
- * both generations of webtrees without referencing classes that do not exist.
+ * every generation of webtrees without referencing classes that do not exist.
  */
 final class MitalteliRemindersDb
 {
-    private static ?bool $modern = null;
+    /** @var bool|null */
+    private static $modern = null;
 
     /** Is this webtrees (2.3+) built on fisharebest/database instead of Illuminate? */
     public static function modern(): bool
     {
-        // is_subclass_of() is false, without an error, when the parent class does not exist.
-        return self::$modern ??= is_subclass_of(DB::class, 'Fisharebest\\Database\\DB');
+        if (self::$modern === null) {
+            // is_subclass_of() is false, without an error, when the parent class does not exist.
+            self::$modern = is_subclass_of(DB::class, 'Fisharebest\\Database\\DB');
+
+            if (self::$modern) {
+                require_once __DIR__ . '/MitalteliRemindersModernDb.php';
+            }
+        }
+
+        return self::$modern;
+    }
+
+    /**
+     * The Illuminate static facade (webtrees 2.0 - 2.2): the webtrees DB class, which
+     * extends Capsule's Manager from 2.1 on, or Capsule's Manager itself on 2.0, where
+     * webtrees has no DB class of its own. Never called on webtrees 2.3.
+     *
+     * @return class-string
+     */
+    public static function manager(): string
+    {
+        return class_exists(DB::class) ? DB::class : 'Illuminate\\Database\\Capsule\\Manager';
+    }
+
+    /** Table prefix of the webtrees installation (webtrees 2.0 has no DB::prefix()). */
+    public static function prefix(string $identifier): string
+    {
+        $manager = self::manager();
+
+        if (!self::modern() && !method_exists($manager, 'prefix')) {
+            return $manager::connection()->getTablePrefix() . $identifier;
+        }
+
+        return $manager::prefix($identifier);
+    }
+
+    /** "mysql", "pgsql", "sqlite", "sqlsrv" (webtrees 2.0 has no DB::driverName()). */
+    public static function driverName(): string
+    {
+        $manager = self::manager();
+
+        if (!self::modern() && !method_exists($manager, 'driverName')) {
+            return (string) $manager::connection()->getDriverName();
+        }
+
+        return $manager::driverName();
     }
 
     /**
@@ -56,13 +110,11 @@ final class MitalteliRemindersDb
             return DB::connection(); // @phpstan-ignore staticMethod.notFound
         }
 
-        // 2.2: DB extends Illuminate's Capsule Manager. Older releases exposed
-        // DB::connection(); if a release drops it, ask the capsule directly.
-        if (method_exists(DB::class, 'connection')) {
-            return DB::connection(); // @phpstan-ignore staticMethod.notFound
-        }
+        // 2.0 - 2.2: Illuminate's Capsule Manager (directly on 2.0, through webtrees' DB class
+        // from 2.1 on), whose connection() is a real static method.
+        $manager = self::manager();
 
-        return \Illuminate\Database\Capsule\Manager::connection();
+        return $manager::connection();
     }
 
     /**
@@ -147,14 +199,7 @@ final class MitalteliRemindersDb
         $query = self::filter(self::query($table), $equal, $in, $different);
 
         if (self::modern()) {
-            if ($order !== []) {
-                $query = $query->orderBy(...array_map(static fn (string $column) => DB::ascending($column), $order));
-            }
-
-            // fisharebest/database has no implicit "SELECT *".
-            $query = $query->select(...($columns === [] ? ['*'] : $columns));
-
-            return array_values($query->get());
+            return MitalteliRemindersModernDb::rows($query, $columns, $order);
         }
 
         foreach ($order as $column) {
@@ -175,9 +220,7 @@ final class MitalteliRemindersDb
         $query = self::filter(self::query($table), $equal);
 
         if (self::modern()) {
-            $query = $query->select(...($columns === [] ? ['*'] : $columns));
-
-            return $query->first();
+            return MitalteliRemindersModernDb::first($query, $columns);
         }
 
         return $query->first($columns === [] ? ['*'] : $columns);
@@ -245,7 +288,7 @@ final class MitalteliRemindersDb
     public static function upsert(string $table, array $keys, array $values): void
     {
         if (self::modern()) {
-            self::query($table)->insertOrUpdate(key_values: $keys, insert_values: $values);
+            MitalteliRemindersModernDb::upsert(self::query($table), $keys, $values);
 
             return;
         }
@@ -272,13 +315,7 @@ final class MitalteliRemindersDb
             return;
         }
 
-        // "ON DUPLICATE KEY / ON CONFLICT ... DO UPDATE SET created = created" is a no-op update,
-        // because the library refuses an empty update list and key columns in it.
-        self::query($table)->insertOrUpdate(
-            key_values: $keys,
-            insert_values: ['created' => DB::now()],
-            update_values: ['created' => DB::column('created')],
-        );
+        MitalteliRemindersModernDb::insertIfMissing(self::query($table), $keys);
     }
 
     /**
@@ -315,33 +352,12 @@ final class MitalteliRemindersDb
     public static function xrefsByNameWords(int $tree_id, array $words, int $limit): array
     {
         if (self::modern()) {
-            $query = DB::query(table: 'name')->whereEqual('n_file', $tree_id);
-
-            foreach ($words as $word) {
-                $like = '%' . addcslashes($word, '\\%_') . '%';
-
-                // One sub-select per word: n_id has a name row containing the word.
-                $query = $query->whereInSubquery(
-                    'n_id',
-                    static fn ($sub) => $sub
-                        ->from('name')
-                        ->select('n_id')
-                        ->whereEqual('n_file', $tree_id)
-                        ->whereILike('n_full', $like)
-                );
-            }
-
-            $xrefs = $query
-                ->groupBy('n_id')
-                ->orderBy(DB::ascending(DB::min('n_sort')))
-                ->limit($limit)
-                ->pluck('n_id');
-
-            return array_map('strval', array_values($xrefs));
+            return MitalteliRemindersModernDb::xrefsByNameWords($tree_id, $words, $limit);
         }
 
         // n_full uses an accent-insensitive collation on 2.2, so ASCII tokens match accented names.
-        $query = DB::table('name')
+        $manager = self::manager();
+        $query   = $manager::table('name')
             ->where('n_file', '=', $tree_id)
             ->groupBy('n_id')
             ->select('n_id')
@@ -359,9 +375,13 @@ final class MitalteliRemindersDb
     /** A query builder for a table (type differs per generation; used only in this class). */
     private static function query(string $table): object
     {
-        return self::modern()
-            ? DB::query(table: $table)  // @phpstan-ignore staticMethod.notFound
-            : DB::table($table);
+        if (self::modern()) {
+            return MitalteliRemindersModernDb::query($table);
+        }
+
+        $manager = self::manager();
+
+        return $manager::table($table);
     }
 
     /**

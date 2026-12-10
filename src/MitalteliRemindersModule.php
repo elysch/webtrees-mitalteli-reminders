@@ -25,17 +25,15 @@ use Fisharebest\Webtrees\Module\RelationshipsChartModule;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Site;
 use Fisharebest\Webtrees\Tree;
-use Fisharebest\Webtrees\Validator;
 use Fisharebest\Webtrees\View;
 use Fisharebest\Webtrees\Services\CalendarService;
-use Fisharebest\Webtrees\Services\EmailService;
-use Fisharebest\Webtrees\Services\RelationshipService;
-use Fisharebest\Webtrees\Services\UserService;
+use Fisharebest\Webtrees\Services\TreeService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersVersionCheck.php';
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 require_once __DIR__ . '/MitalteliRemindersRoutes.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
@@ -87,6 +85,11 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     // Tree used by the (guest-accessible, tree-less) cron route. Empty means
     // "use the first/only tree" — see resolveTree().
     private const DEFAULT_TREE = '';
+
+    // Used by the MitalteliRemindersCron and MitalteliRemindersSettings traits. They are
+    // declared here and not in the traits because a trait cannot have constants before PHP 8.2.
+    private const REMINDER_XREF_PATTERN   = '/^[A-Za-z0-9]{1,20}$/';
+    private const REMINDER_MAX_RECIPIENTS = 100;
 
 
     public const minimumWebtreesVersion = MitalteliRemindersVersionCheck::MINIMUM_WEBTREES_VERSION;
@@ -264,7 +267,12 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         return 99;
     }
 
-    public function sidebarTitle(Individual $individual): string
+    /**
+     * The interface declares sidebarTitle(): string on webtrees 2.0 and
+     * sidebarTitle(Individual $individual): string from 2.1 on; an optional
+     * parameter is compatible with both.
+     */
+    public function sidebarTitle(?Individual $individual = null): string
     {
         return $this->title();
     }
@@ -312,7 +320,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
 
                 if ($subject !== null) {
                     $resolved = (new MitalteliRemindersRelationships(
-                        Registry::container()->get(RelationshipService::class)
+                        MitalteliRemindersCompat::relationshipService()
                     ))->resolveForCard($subject, $individual);
 
                     if ($resolved['label'] !== '' && $resolved['label'] !== 'You') {
@@ -353,7 +361,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
             $fam  = $this->famousEntry($individual->xref());
 
             if ($fam !== null) {
-                $german = str_starts_with(strtolower(I18N::languageTag()), 'de');
+                $german = MitalteliRemindersCompat::startsWith(strtolower(I18N::languageTag()), 'de');
                 $bio    = $german ? (string) ($fam['bio_de'] ?: $fam['bio_en']) : (string) ($fam['bio_en'] ?: $fam['bio_de']);
                 $wiki   = $german ? (string) ($fam['wiki_de'] ?: $fam['wiki_en']) : (string) ($fam['wiki_en'] ?: $fam['wiki_de']);
             }
@@ -402,7 +410,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
      */
     public function getEditAction(ServerRequestInterface $request): ResponseInterface
     {
-        $tree = Validator::attributes($request)->tree();
+        $tree = MitalteliRemindersCompat::tree($request);
         $user = Auth::user();
 
         if (!Auth::check()) {
@@ -467,8 +475,8 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     private function upcomingList(Tree $tree, string $xref, ?array $subscription): array
     {
         try {
-            $calendar     = Registry::container()->get(CalendarService::class);
-            $relationship = Registry::container()->get(RelationshipService::class);
+            $calendar     = MitalteliRemindersCompat::service(CalendarService::class);
+            $relationship = MitalteliRemindersCompat::relationshipService();
             $service      = new MitalteliRemindersService($calendar, $relationship, $this->name(), fn (Tree $t): string => $this->editUrl($t));
 
             $max_distance      = (int) ($subscription['max_distance'] ?? 0);
@@ -619,7 +627,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         }
 
         $days = (int) $today->diff($next)->days;
-        $when = Registry::timestampFactory()->now()->addDays($days)->isoFormat('D MMM');
+        $when = MitalteliRemindersCompat::now()->addDays($days)->isoFormat('D MMM');
 
         if ($days === 0) {
             $rel = I18N::translate('today');
@@ -661,11 +669,11 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
             return response(['results' => []], StatusCodeInterface::STATUS_FORBIDDEN);
         }
 
-        $tree = Validator::attributes($request)->tree();
+        $tree = MitalteliRemindersCompat::tree($request);
         $user = Auth::user();
         $self = $tree->getUserPreference($user, UserInterface::PREF_TREE_ACCOUNT_XREF);
 
-        $q = trim(Validator::queryParams($request)->string('q', ''));
+        $q = trim(MitalteliRemindersCompat::queryString($request, 'q'));
 
         if (mb_strlen($q) < 2) {
             return response(['results' => []]);
@@ -726,7 +734,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
      */
     public function postEditAction(ServerRequestInterface $request): ResponseInterface
     {
-        $tree = Validator::attributes($request)->tree();
+        $tree = MitalteliRemindersCompat::tree($request);
         $user = Auth::user();
 
         $back = redirect($this->editUrl($tree));
@@ -862,7 +870,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         // Called after elevation (run-as admin), so TreeService::all() returns
         // the private tree too. Using the service avoids depending on the Tree
         // constructor signature (which changed in webtrees 2.2.6).
-        $trees = Registry::container()->get(\Fisharebest\Webtrees\Services\TreeService::class)->all();
+        $trees = MitalteliRemindersCompat::service(TreeService::class)->all();
 
         // No tree configured ⇒ use the first/only tree (the common single-tree case).
         if ($name === '') {

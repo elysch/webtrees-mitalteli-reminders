@@ -16,10 +16,16 @@ use Fisharebest\Webtrees\Contracts\UserInterface;
  */
 class MitalteliRemindersSender implements UserInterface
 {
-    public function __construct(
-        private readonly string $emailAddress = '',
-        private readonly string $displayName = ''
-    ) {
+    /** @var string */
+    private $emailAddress;
+
+    /** @var string */
+    private $displayName;
+
+    public function __construct(string $emailAddress = '', string $displayName = '')
+    {
+        $this->emailAddress = $emailAddress;
+        $this->displayName  = $displayName;
     }
 
     public function id(): int

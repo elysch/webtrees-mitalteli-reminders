@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
+use Fisharebest\Webtrees\Functions\Functions;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\ModuleService;
-use Fisharebest\Webtrees\Services\RelationshipService;
 use Fisharebest\Webtrees\Services\TreeService;
 use Fisharebest\Webtrees\Module\RelationshipsChartModule;
-use Fisharebest\Webtrees\Tree;
 use ReflectionMethod;
 use SplDoublyLinkedList;
+use Throwable;
+
+require_once __DIR__ . '/MitalteliRemindersCompat.php';
 
 /**
  * Relationship distance + label between two individuals.
@@ -27,12 +29,22 @@ use SplDoublyLinkedList;
  *
  * Implemented as a single bounded 0-1 BFS from the subscriber, yielding an
  * xref => distance map (computed once per subscriber, then looked up per event).
+ *
+ * Relationship NAMES come from two different engines:
+ *   - webtrees 2.1 and later: RelationshipService (and the chart module's finder);
+ *   - webtrees 2.0: no such service; the static Functions::getRelationship() /
+ *     getRelationshipName() / getRelationshipNameFromPath() do the same job.
+ * $relationship_service is null on 2.0 and every method below picks its engine from it.
  */
 class MitalteliRemindersRelationships
 {
-    private RelationshipService $relationship_service;
+    /** @var object|null Fisharebest\Webtrees\Services\RelationshipService; null on webtrees 2.0 */
+    private $relationship_service;
 
-    public function __construct(RelationshipService $relationship_service)
+    /**
+     * @param object|null $relationship_service MitalteliRemindersCompat::relationshipService()
+     */
+    public function __construct(?object $relationship_service)
     {
         $this->relationship_service = $relationship_service;
     }
@@ -108,10 +120,22 @@ class MitalteliRemindersRelationships
             return '';
         }
 
-        $language = Registry::container()
-            ->get(ModuleService::class)
+        if ($this->relationship_service === null) {
+            // webtrees 2.0: $path is the array Functions::getRelationship() returned.
+            return trim(strip_tags(Functions::getRelationshipName($path)));
+        }
+
+        return $this->nameFromPath($path);
+    }
+
+    /** webtrees 2.1+: the name of a path of records, in the active language ('' if unavailable). */
+    private function nameFromPath(array $path): string
+    {
+        $language = MitalteliRemindersCompat::service(ModuleService::class)
             ->findByInterface(\Fisharebest\Webtrees\Module\ModuleLanguageInterface::class, true)
-            ->first(static fn (\Fisharebest\Webtrees\Module\ModuleLanguageInterface $l): bool => $l->locale()->languageTag() === I18N::languageTag());
+            ->first(static function (\Fisharebest\Webtrees\Module\ModuleLanguageInterface $l): bool {
+                return $l->locale()->languageTag() === I18N::languageTag();
+            });
 
         if ($language === null) {
             return '';
@@ -129,9 +153,20 @@ class MitalteliRemindersRelationships
      */
     private function findPath(Individual $from, Individual $to): array
     {
+        if ($this->relationship_service === null) {
+            // webtrees 2.0: the (public, static) legacy finder. It throws when there is no path.
+            try {
+                $path = Functions::getRelationship($from, $to, self::PATH_MAX_LENGTH);
+            } catch (Throwable $e) {
+                return [];
+            }
+
+            return is_array($path) ? $path : [];
+        }
+
         static $reflection = null;
         if ($reflection === null) {
-            $reflection = new ReflectionMethod(RelationshipService::class, 'getCloseRelationship');
+            $reflection = new ReflectionMethod('Fisharebest\\Webtrees\\Services\\RelationshipService', 'getCloseRelationship');
             $reflection->setAccessible(true);
         }
         $path = $reflection->invoke($this->relationship_service, $from, $to, self::PATH_MAX_LENGTH);
@@ -212,10 +247,13 @@ class MitalteliRemindersRelationships
         static $chart = null;
         static $ref   = null;
         if ($ref === null) {
-            $chart = new RelationshipsChartModule(
-                $this->relationship_service,
-                Registry::container()->get(TreeService::class)
-            );
+            // The constructor takes the RelationshipService from webtrees 2.1 on; 2.0 has none.
+            $chart = $this->relationship_service === null
+                ? new RelationshipsChartModule(MitalteliRemindersCompat::service(TreeService::class))
+                : new RelationshipsChartModule(
+                    $this->relationship_service,
+                    MitalteliRemindersCompat::service(TreeService::class)
+                );
             $ref = new ReflectionMethod(RelationshipsChartModule::class, 'calculateRelationships');
             $ref->setAccessible(true);
         }
@@ -254,16 +292,48 @@ class MitalteliRemindersRelationships
     /** Localised label for a resolved path, or '' if the language is unavailable. */
     private function labelFromPath(array $path): string
     {
-        $language = Registry::container()
-            ->get(ModuleService::class)
-            ->findByInterface(\Fisharebest\Webtrees\Module\ModuleLanguageInterface::class, true)
-            ->first(static fn (\Fisharebest\Webtrees\Module\ModuleLanguageInterface $l): bool => $l->locale()->languageTag() === I18N::languageTag());
+        if ($this->relationship_service === null) {
+            return $this->legacyLabelFromPath($path);
+        }
 
-        if ($language === null) {
+        return $this->nameFromPath($path);
+    }
+
+    /**
+     * webtrees 2.0: the chart module turns a path into the "old style" string of
+     * relationship codes (mot, fat, hus...) with a private method, and
+     * Functions::getRelationshipNameFromPath() names that string.
+     *
+     * @param array<int,object> $path Alternating Individual / Family records
+     */
+    private function legacyLabelFromPath(array $path): string
+    {
+        static $codes = null;
+
+        if ($codes === null) {
+            $codes = new ReflectionMethod(RelationshipsChartModule::class, 'oldStyleRelationshipPath');
+            $codes->setAccessible(true);
+        }
+
+        $first = $path[0];
+        $last  = $path[count($path) - 1];
+
+        if (!$first instanceof Individual || !$last instanceof Individual) {
             return '';
         }
 
-        return $this->relationship_service->nameFromPath($path, $language);
+        // oldStyleRelationshipPath() is a method of an instance, but uses nothing of it.
+        $chart = new RelationshipsChartModule(MitalteliRemindersCompat::service(TreeService::class));
+        $xrefs = array_map(static function (object $record): string {
+            return $record->xref();
+        }, $path);
+        $parts = $codes->invoke($chart, $first->tree(), $xrefs);
+
+        if (!is_array($parts) || $parts === []) {
+            return '';
+        }
+
+        return trim(strip_tags(Functions::getRelationshipNameFromPath(implode('', $parts), $first, $last)));
     }
 
     /**
