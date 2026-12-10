@@ -24,6 +24,7 @@ This is a fork from https://github.com/jbh4x82/wt_reminders
 
 The module is listed as **⛮ Event reminders** (the ⛮ prefix, U+26EE, keeps it sorted
 next to the author's other modules in the module list).
+
 ## What it does
 
 - **Daily event digest by email.** A token-guarded cron endpoint builds, for
