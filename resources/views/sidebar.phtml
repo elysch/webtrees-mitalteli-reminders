@@ -58,7 +58,9 @@ $summary = $is_self
                 <?php endif ?>
 
                 <?php if ($birthday !== '') : ?>
-                    <div class="mt-1"><?= e($birthday) ?></div>
+                    <?php // birthdayLabel() starts with a 🎂 emoji: show the theme's birthday icon instead (the emoji stays the fallback). ?>
+                    <?php $birthday_cake = strncmp($birthday, '🎂 ', strlen('🎂 ')) === 0; ?>
+                    <div class="mt-1"><?= $birthday_cake ? \Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersTheme::icon('birthday', '🎂') . ' ' . e(substr($birthday, strlen('🎂 '))) : e($birthday) ?></div>
                 <?php endif ?>
 
                 <?php if ($relationship_url !== '') : ?>
@@ -76,7 +78,9 @@ $summary = $is_self
                         data-following="<?= $is_following ? '1' : '0' ?>"
                         data-label-follow="<?= e(I18N::translate('Remind me of this birthday')) ?>"
                         data-label-following="<?= e(I18N::translate('Stop reminding me')) ?>">
-                    <?= $is_following ? '★ ' . e(I18N::translate('Stop reminding me')) : '☆ ' . e(I18N::translate('Remind me of this birthday')) ?>
+                    <?php // The icon is drawn by the theme's stylesheet (see MitalteliRemindersTheme); the emoji is the fallback. ?>
+                    <span aria-hidden="true" data-role="icon" class="mt-rem-i mt-rem-i-<?= $is_following ? 'bell' : 'bell-off' ?>"><?= $is_following ? '🔔' : '🔕' ?></span>
+                    <span data-role="text"><?= e($is_following ? I18N::translate('Stop reminding me') : I18N::translate('Remind me of this birthday')) ?></span>
                 </button>
                 <div id="wt-follow-status" class="small text-success mt-1"<?= $is_following ? '' : ' hidden' ?>>
                     <?= e(I18N::translate('You will be reminded of this birthday.')) ?>
@@ -145,7 +149,10 @@ $summary = $is_self
                 btn.dataset.following = now ? '1' : '0';
                 btn.classList.toggle('btn-primary', !now);
                 btn.classList.toggle('btn-outline-success', now);
-                btn.textContent = (now ? '★ ' + btn.dataset.labelFollowing : '☆ ' + btn.dataset.labelFollow);
+                var icon = btn.querySelector('[data-role="icon"]');
+                icon.textContent = now ? '🔔' : '🔕';
+                icon.className = 'mt-rem-i mt-rem-i-' + (now ? 'bell' : 'bell-off');
+                btn.querySelector('[data-role="text"]').textContent = now ? btn.dataset.labelFollowing : btn.dataset.labelFollow;
                 if (status) {
                     status.hidden = !now;
                 }

@@ -24,7 +24,6 @@ This is a fork from https://github.com/jbh4x82/wt_reminders
 
 The module is listed as **⛮ Event reminders** (the ⛮ prefix, U+26EE, keeps it sorted
 next to the author's other modules in the module list).
-
 ## What it does
 
 - **Daily event digest by email.** A token-guarded cron endpoint builds, for
@@ -78,6 +77,40 @@ files run everywhere:
 (`src/MitalteliRemindersCompat.php` holds the differences; the only files that need PHP 8,
 `MitalteliRemindersModernDb.php` and `MitalteliRemindersSchemaModern.php`, are loaded on
 webtrees 2.3 only.)
+
+## Icons that follow the theme
+
+The module has its own icons: the top-menu entry, the birthday cake and wedding rings in the
+upcoming-events list and in the individual-page panel, the follow bell (on / off) and the settings gear.
+They are drawn the way the theme that is active for the visitor draws its own icons, and change when the
+theme changes (no setting needed):
+
+| Theme | Menu entry | Inside the pages |
+|---|---|---|
+| webtrees | 50 px glossy artwork, above the label (like the theme's own) | coloured artwork |
+| Rural | 35 px parchment/bronze artwork | coloured artwork |
+| Colors | 40 px flat artwork | coloured artwork |
+| Clouds | 22 px, on the theme's blue framed tile | the same tiles |
+| Xenea | 28 px, on the theme's grey bevelled tile | the same tiles |
+| Primer | Font Awesome bell, 16 px, in the theme's muted colour | Font Awesome glyphs |
+| ArgonLight | Font Awesome bell, 1em, white like the other items | Font Awesome glyphs |
+| Farbwelten (all four palettes) | 20 px outline icon in the palette's accent colour, like its own menu icons | outline icons in the same stroke style |
+| EasyTree (JustLight) | small Font Awesome bell before the label (the theme has no menu icons, so this one entry stands out) | Font Awesome glyphs |
+| jp-theme-colors | like Colors (the theme is built on it), above the label as the theme lays out its menu | coloured artwork |
+| K-Theme | 30 px Font Awesome bell above the label, like its own items, in the link colour | Font Awesome glyphs |
+| Svajana | Font Awesome bell before the label, following the theme's colours (header, sticky header, hover, mobile menu) | Font Awesome glyphs |
+| Fab, Minimal and any other theme | none (these themes have no menu icons) | Font Awesome glyphs |
+
+The theme is recognised by its module/class name, so it does not matter in which folder it was installed, and a theme
+derived from a core theme gets that theme's icons. The stylesheet (`resources/css/icons-<style>.css`) is added to the page
+head only for signed-in members, who are the only ones who see the menu entry and the panels. If it cannot be loaded, the
+pages show an emoji (🎂 💍 🔔 🔕 ⚙) in place of each icon.
+
+To support another theme: add its word to `KEYWORDS` in `src/MitalteliRemindersTheme.php`, describe its look in
+`tools/build-icons.py` and run `python3 tools/build-icons.py` (it regenerates the stylesheets; Python is not needed on the server).
+
+Credits: the glyph styles (Primer, ArgonLight, K-Theme, EasyTree, Svajana and the generic one) use [Font Awesome Free](https://fontawesome.com/license/free) 6.5 icons (bell, bell-slash,
+cake-candles, gear; icons CC BY 4.0), shown through a CSS mask. The two-ring wedding glyph, the outline icons of the Farbwelten style and all the coloured artwork are original.
 
 The module registers no routes of its own: every page is a *module action* served
 by webtrees' built-in module route (`/module/_mitalteli-reminders_/<Action>[/<tree>]`),

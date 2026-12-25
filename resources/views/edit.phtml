@@ -268,7 +268,7 @@ $distance_options = [
                             <?php endif ?>
                             <li class="list-group-item d-flex justify-content-between align-items-center">
                                 <span>
-                                    <?= ($person['type'] ?? '') === 'MARR' ? '💍' : '🎂' ?> <a href="<?= e($person['url']) ?>"><?= e($person['name']) ?></a>
+                                    <?= ($person['type'] ?? '') === 'MARR' ? \Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersTheme::icon('wedding', '💍') : \Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersTheme::icon('birthday', '🎂') ?> <a href="<?= e($person['url']) ?>"><?= e($person['name']) ?></a>
                                     <?php if (!empty($person['deceased'])) : ?>
                                         <span class="text-muted" title="<?= e(I18N::translate('Deceased')) ?>">✝</span>
                                     <?php endif ?>

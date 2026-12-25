@@ -11,6 +11,8 @@ use Fisharebest\Webtrees\Module\ModuleMenuTrait;
 use Fisharebest\Webtrees\Module\ModuleSidebarTrait;
 use Fisharebest\Webtrees\Http\ViewResponseTrait;
 use Fisharebest\Webtrees\Module\ModuleConfigTrait;
+use Fisharebest\Webtrees\Module\ModuleGlobalInterface;
+use Fisharebest\Webtrees\Module\ModuleGlobalTrait;
 use Fisharebest\Webtrees\Module\ModuleCustomInterface;
 use Fisharebest\Webtrees\Module\ModuleMenuInterface;
 use Fisharebest\Webtrees\Module\ModuleSidebarInterface;
@@ -34,6 +36,7 @@ use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersVersionCheck.php';
 require_once __DIR__ . '/MitalteliRemindersCompat.php';
+require_once __DIR__ . '/MitalteliRemindersTheme.php';
 require_once __DIR__ . '/MitalteliRemindersRoutes.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
@@ -61,13 +64,14 @@ use Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersRelationships;
  * which is the part of the routing API that is stable across webtrees 2.2 and 2.3
  * (the route-registration API itself changes in 2.3).
  */
-class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInterface, ModuleMenuInterface, ModuleSidebarInterface, ModuleConfigInterface
+class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInterface, ModuleMenuInterface, ModuleSidebarInterface, ModuleConfigInterface, ModuleGlobalInterface
 {
     use ModuleCustomTrait;
     use ModuleMenuTrait;
     use ModuleSidebarTrait;
     use ViewResponseTrait;
     use ModuleConfigTrait;
+    use ModuleGlobalTrait;
     use MitalteliRemindersSettings;
     use MitalteliRemindersCron;
 
@@ -121,6 +125,26 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     public function resourcesFolder(): string
     {
         return __DIR__ . '/../resources/';
+    }
+
+    /**
+     * Icons: add the stylesheet that draws the module's icons the way the active theme
+     * draws its own (see MitalteliRemindersTheme). Only for signed-in members, the only
+     * people who see the menu entry and the panels.
+     */
+    public function headContent(): string
+    {
+        if (!Auth::check()) {
+            return '';
+        }
+
+        $file = MitalteliRemindersTheme::stylesheet();
+
+        if (!is_file($this->resourcesFolder() . $file)) {
+            return '';
+        }
+
+        return '<link rel="stylesheet" href="' . e($this->assetUrl($file)) . '">';
     }
 
     public function customModuleAuthorName(): string
@@ -240,7 +264,8 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         // rendered by the theme on all of them): just hide the menu instead.
         try {
             return new Menu(
-                $this->title(),
+                /* DO NOT SHOW HERE THE MODULE NAME INCLUDING THE SYMBOL TITLE_PREFIX = "\u{26EE} "; # ⛮ */
+                I18N::translate(self::MODULE_NAME),
                 $this->editUrl($tree),
                 'menu-reminders',
                 ['rel' => 'nofollow']

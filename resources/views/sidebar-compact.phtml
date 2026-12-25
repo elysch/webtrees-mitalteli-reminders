@@ -55,13 +55,14 @@ $relationship   = $relationship !== '' ? mb_strtoupper(mb_substr($relationship, 
                 data-label-unfollow="<?= e($label_unfollow) ?>"
                 aria-pressed="<?= $is_following ? 'true' : 'false' ?>"
                 title="<?= e($is_following ? $label_unfollow : $label_follow) ?>">
-            <span aria-hidden="true" data-role="icon"><?= $is_following ? '🔔' : '🔕' ?></span>
+            <?php // The icon is drawn by the theme's stylesheet (see MitalteliRemindersTheme); the emoji is the fallback. ?>
+            <span aria-hidden="true" data-role="icon" class="mt-rem-i mt-rem-i-<?= $is_following ? 'bell' : 'bell-off' ?>"><?= $is_following ? '🔔' : '🔕' ?></span>
             <span class="visually-hidden" data-role="text"><?= e($is_following ? $label_unfollow : $label_follow) ?></span>
         </button>
     <?php endif ?>
 
     <a href="<?= e($manage_url) ?>" class="small text-muted<?= $is_self ? ' ms-auto' : '' ?>"
-       title="<?= e(I18N::translate('Manage all reminders')) ?>" aria-label="<?= e(I18N::translate('Manage all reminders')) ?>">⚙</a>
+       title="<?= e(I18N::translate('Manage all reminders')) ?>" aria-label="<?= e(I18N::translate('Manage all reminders')) ?>"><?= \Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersTheme::icon('settings', '⚙') ?></a>
 </div>
 
 <script>
@@ -103,7 +104,9 @@ $relationship   = $relationship !== '' ? mb_strtoupper(mb_substr($relationship, 
                 btn.dataset.following = now ? '1' : '0';
                 btn.setAttribute('aria-pressed', now ? 'true' : 'false');
                 btn.title = label;
-                btn.querySelector('[data-role="icon"]').textContent = now ? '🔔' : '🔕';
+                var icon = btn.querySelector('[data-role="icon"]');
+                icon.textContent = now ? '🔔' : '🔕';
+                icon.className = 'mt-rem-i mt-rem-i-' + (now ? 'bell' : 'bell-off');
                 btn.querySelector('[data-role="text"]').textContent = label;
             }).catch(function () {
                 btn.classList.add('btn-outline-danger');
