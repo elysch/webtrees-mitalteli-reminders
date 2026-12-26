@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Mitalteli\Webtrees\Util\EventReminders;
 
 require_once __DIR__ . '/MitalteliRemindersDb.php';
+require_once __DIR__ . '/MitalteliRemindersRules.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
 
 /**
@@ -49,7 +50,7 @@ class MitalteliRemindersFollows
         $map = [];
 
         foreach (MitalteliRemindersDb::rows(self::TABLE, ['gedid' => $gedid], ['target', 'days_ahead'], ['created', 'id']) as $row) {
-            $map[(string) $row->target] = $row->days_ahead === null ? null : max(0, min(7, (int) $row->days_ahead));
+            $map[(string) $row->target] = $row->days_ahead === null ? null : MitalteliRemindersRules::days((int) $row->days_ahead);
         }
 
         return $map;
@@ -61,7 +62,7 @@ class MitalteliRemindersFollows
         MitalteliRemindersDb::update(
             self::TABLE,
             ['gedid' => $gedid, 'target' => $target],
-            ['days_ahead' => $days === null ? null : max(0, min(7, $days))]
+            ['days_ahead' => $days === null ? null : MitalteliRemindersRules::days($days)]
         );
     }
 

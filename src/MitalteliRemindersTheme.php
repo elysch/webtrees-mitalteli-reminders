@@ -8,6 +8,7 @@ use Fisharebest\Webtrees\Module\ModuleThemeInterface;
 use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersCompat.php';
+require_once __DIR__ . '/MitalteliRemindersRules.php';
 
 /**
  * Which icon style fits the theme the visitor is looking at.
@@ -22,7 +23,7 @@ require_once __DIR__ . '/MitalteliRemindersCompat.php';
  *   ktheme                    Font Awesome glyph, 30 px above the label like K-Theme's own icons
  *   farbwelten                outline icons in the stroke style of the Farbwelten theme, in its palette colour
  *   svajana                   Font Awesome glyphs, with a bell before the label sized and coloured like Svajana's own
- *   easytree                  Font Awesome glyphs, with a small glyph before the label (EasyTree has none)
+ *   easytree                  Font Awesome glyphs inside the pages only, no menu icon (EasyTree has none)
  *   plain                     Font Awesome glyphs inside the pages only, no menu icon: the
  *                             "fab" and "minimal" themes (which have none) and every theme
  *                             this class does not know
@@ -109,7 +110,7 @@ final class MitalteliRemindersTheme
         // An anonymous class ("module.php returns new class extends ...") is named after the
         // file that declares it, path included: keep only the part before "@anonymous", so a
         // folder that happens to contain a keyword cannot decide the style.
-        $class = explode('@anonymous', get_class($theme))[0];
+        $class = MitalteliRemindersRules::classWithoutPath(get_class($theme));
         $text  = $name . ' ' . $title . ' ' . strtolower($class);
 
         foreach (self::KEYWORDS as $word => $style) {
@@ -142,7 +143,7 @@ final class MitalteliRemindersTheme
      */
     public static function icon(string $name, string $fallback): string
     {
-        $name = preg_match('/^[a-z-]+$/', $name) === 1 ? $name : 'bell';
+        $name = preg_match('/\A[a-z-]+\z/', $name) === 1 ? $name : 'bell';
 
         return '<span class="mt-rem-i mt-rem-i-' . $name . '" aria-hidden="true">'
             . htmlspecialchars($fallback, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span>';

@@ -46,8 +46,8 @@ require_once __DIR__ . '/MitalteliRemindersCompat.php';
  */
 trait MitalteliRemindersCron
 {
-    // (The constant REMINDER_XREF_PATTERN lives in MitalteliRemindersModule: constants in a
-    // trait need PHP 8.2, and this module runs on PHP 7.4 and later.)
+    // (The input rules live in MitalteliRemindersRules: constants in a trait need PHP 8.2,
+    // and this module runs on PHP 7.4 and later.)
 
     /** Module action "Cron", GET: hand out the session's CSRF token. */
     public function getCronAction(ServerRequestInterface $request): ResponseInterface
@@ -77,7 +77,7 @@ trait MitalteliRemindersCron
 
         $xref = $this->cronField($body, 'xref');
 
-        if (!in_array($action, ['run', 'preview'], true) || preg_match(self::REMINDER_XREF_PATTERN, $xref) !== 1) {
+        if (!in_array($action, ['run', 'preview'], true) || !MitalteliRemindersRules::isXref($xref)) {
             return $this->cronText('Bad request', StatusCodeInterface::STATUS_BAD_REQUEST);
         }
 
@@ -93,7 +93,7 @@ trait MitalteliRemindersCron
             foreach ((new MitalteliRemindersSubscriptions())->all() as $row) {
                 $xref = (string) ($row['gedid'] ?? '');
 
-                if (preg_match(self::REMINDER_XREF_PATTERN, $xref) === 1) {
+                if (MitalteliRemindersRules::isXref($xref)) {
                     $xrefs[$xref] = $xref;
                 }
             }
@@ -185,7 +185,7 @@ trait MitalteliRemindersCron
         $lang     = $language !== '' ? $language : ($default !== '' ? $default : 'en-US');
         $override = $this->cronField($body, 'lang');
 
-        if ($action === 'preview' && preg_match('/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?$/', $override) === 1) {
+        if ($action === 'preview' && preg_match('/\A[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?\z/', $override) === 1) {
             $lang = $override;
         }
 
@@ -266,6 +266,6 @@ trait MitalteliRemindersCron
     /** Values from the database/exceptions must not be able to forge extra log lines. */
     private function cronClean(string $value): string
     {
-        return mb_substr(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value) ?? '', 0, 200);
+        return MitalteliRemindersRules::cleanLog($value);
     }
 }

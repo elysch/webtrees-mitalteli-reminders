@@ -6,6 +6,7 @@ namespace Mitalteli\Webtrees\Util\EventReminders;
 
 use Fisharebest\Webtrees\Functions\Functions;
 use Fisharebest\Webtrees\I18N;
+use Fisharebest\Webtrees\Auth;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Registry;
 use Fisharebest\Webtrees\Services\ModuleService;
@@ -41,6 +42,12 @@ class MitalteliRemindersRelationships
     /** @var object|null Fisharebest\Webtrees\Services\RelationshipService; null on webtrees 2.0 */
     private $relationship_service;
 
+    /** @var array<string,array<string,int>> Per-instance cache of distancesFrom() */
+    private array $distance_cache = [];
+
+    /** @var array<string,string> Per-instance cache of smartLabel() */
+    private array $label_cache = [];
+
     /**
      * @param object|null $relationship_service MitalteliRemindersCompat::relationshipService()
      */
@@ -55,6 +62,19 @@ class MitalteliRemindersRelationships
      * @return array<string,int> xref => distance (includes $from at 0)
      */
     public function distancesFrom(Individual $from, int $max_distance): array
+    {
+        // Access level changes which relatives are visible, so it is part of the key
+        $key = implode('|', [$from->tree()->id(), Auth::id() ?? 0, $from->xref(), $max_distance]);
+
+        return $this->distance_cache[$key] ??= $this->computeDistances($from, $max_distance);
+    }
+
+    /**
+     * Uncached breadth-first search behind distancesFrom().
+     *
+     * @return array<string,int>
+     */
+    private function computeDistances(Individual $from, int $max_distance): array
     {
         $tree = $from->tree();
         $dist = [$from->xref() => 0];
@@ -221,6 +241,15 @@ class MitalteliRemindersRelationships
      * Returns '' only when there is genuinely no path (or self).
      */
     public function smartLabel(Individual $from, Individual $to): string
+    {
+        // Labels depend on the active language and on what the current user may see
+        $key = implode('|', [$from->tree()->id(), Auth::id() ?? 0, I18N::languageTag(), $from->xref(), $to->xref()]);
+
+        return $this->label_cache[$key] ??= $this->computeSmartLabel($from, $to);
+    }
+
+    /** Uncached lookup behind smartLabel(). */
+    private function computeSmartLabel(Individual $from, Individual $to): string
     {
         if ($from->xref() === $to->xref()) {
             return '';

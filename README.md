@@ -78,6 +78,28 @@ files run everywhere:
 `MitalteliRemindersModernDb.php` and `MitalteliRemindersSchemaModern.php`, are loaded on
 webtrees 2.3 only.)
 
+## Self-tests
+
+Administrators get a discreet **Self-tests** link at the bottom of the module's preferences page. It opens a page
+that lists every test of the module (about 120, in 14 groups) with **Run all tests**, **Run failed tests**, **Run group**
+and a **Run** button per test, and a way back to the preferences. Each test is a separate request, so a slow or crashing test cannot
+take the others with it, and **Stop** ends a long run after the current test.
+
+* **Nothing is changed.** Tests that write (subscriptions, followed people, preferences, log lines) run inside a database
+  transaction that is always rolled back, with made-up identifiers that start with `ZZT`. The real subscriptions are never touched,
+  and no e-mail is ever sent.
+* **A test is skipped** when the site has nothing to try it on (no family tree, no person, no cron token yet).
+* **What is covered:** the input rules (XREFs, e-mail addresses, tokens, limits, text cleaning, the recipient list), the
+  webtrees-version layer and the date arithmetic (leap days, year ends, time zones, daylight saving), theme detection and every
+  icon stylesheet (balanced CSS, valid embedded SVG, no outside requests), the database layer and the schema (idempotent writes, LIKE
+  wildcards, SQL in values, rollback), subscriptions and followed people, the sidebar settings, the cron endpoint (missing, wrong or
+  malformed tokens, bad actions and XREFs, log-line forging), URL building, the relationship search (limits, symmetry, speed),
+  the digest and upcoming events, the e-mail template (HTML escaping) and the translation files (placeholders, markup).
+* The test code is only loaded when the page is opened or a test is run.
+
+Writing a test: add it to the `cases()` list of a group in `src/Tests/` (an id such as `rules.xref.valid`, a title and a function that
+receives the context with `true()`, `same()`, `throws()`, `skip()` and `sandbox()`); it appears on the page by itself.
+
 ## Icons that follow the theme
 
 The module has its own icons: the top-menu entry, the birthday cake and wedding rings in the
@@ -95,7 +117,7 @@ theme changes (no setting needed):
 | Primer | Font Awesome bell, 16 px, in the theme's muted colour | Font Awesome glyphs |
 | ArgonLight | Font Awesome bell, 1em, white like the other items | Font Awesome glyphs |
 | Farbwelten (all four palettes) | 20 px outline icon in the palette's accent colour, like its own menu icons | outline icons in the same stroke style |
-| EasyTree (JustLight) | small Font Awesome bell before the label (the theme has no menu icons, so this one entry stands out) | Font Awesome glyphs |
+| EasyTree (JustLight) | none (the theme has no menu icons) | Font Awesome glyphs |
 | jp-theme-colors | like Colors (the theme is built on it), above the label as the theme lays out its menu | coloured artwork |
 | K-Theme | 30 px Font Awesome bell above the label, like its own items, in the link colour | Font Awesome glyphs |
 | Svajana | Font Awesome bell before the label, following the theme's colours (header, sticky header, hover, mobile menu) | Font Awesome glyphs |

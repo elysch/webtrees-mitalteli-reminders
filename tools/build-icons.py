@@ -365,9 +365,7 @@ def css_mono(style, fa):
         out.append('.wt-genealogy-menu .menu-reminders > .nav-link::before{content:"" !important;display:inline-block;flex:0 0 auto;'
                    'width:20px;height:20px;margin-right:.4rem;vertical-align:-.3em;background-color:var(--fa-header-accent,currentColor);%s}' % mask)
     elif style == 'easytree':
-        out.append('\n/* EasyTree (JustLight) has no menu icons: a small glyph in the colour of the label. */')
-        out.append('.menu-reminders > .nav-link::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.4em;'
-                   'vertical-align:-.125em;background-color:currentColor;%s}' % mask)
+        pass  # EasyTree (JustLight) shows no menu icons, so neither does this entry
     elif style == 'svajana':
         bell = data_uri(SVAJANA_BELL)
         out.append('\n/* Svajana: a glyph before the label, like its own items. No colour is set here: currentColor follows the\n'

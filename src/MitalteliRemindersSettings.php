@@ -15,6 +15,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersCompat.php';
+require_once __DIR__ . '/MitalteliRemindersRules.php';
 
 /**
  * Administration page + sidebar display mode for the ⛮ Event reminders module.
@@ -131,6 +132,7 @@ trait MitalteliRemindersSettings
             'title'               => $this->title() . ' — ' . I18N::translate('Preferences'),
             'action_url'          => $this->getConfigLink(),
             'cron_url'            => $this->reminderCronUrl(),
+            'tests_url'           => $this->moduleUrl('Tests'),
             'has_token'           => $token !== '',
             'revealed_token'      => $reveal ? $token : '',
             'trees'               => $trees,
@@ -175,7 +177,7 @@ trait MitalteliRemindersSettings
         $submitted     = $str('cron_token');
 
         if ($submitted !== '') {
-            if (preg_match('/^[A-Za-z0-9_-]{32,128}$/', $submitted) !== 1) {
+            if (!MitalteliRemindersRules::isCronToken($submitted)) {
                 $errors[] = I18N::translate('The cron token must be 32–128 characters: letters, digits, “-” and “_”.');
             } else {
                 // The administrator typed it, so there is nothing to reveal.
@@ -203,7 +205,7 @@ trait MitalteliRemindersSettings
         // --- Email envelope. ---
         $from = $str('email_from');
 
-        if ($from === '' || mb_strlen($from) > 254 || filter_var($from, FILTER_VALIDATE_EMAIL) === false) {
+        if (!MitalteliRemindersRules::isEmail($from)) {
             $errors[] = I18N::translate('The sender address is not a valid email address.');
         } else {
             $values['email_from'] = $from;
@@ -213,18 +215,14 @@ trait MitalteliRemindersSettings
         $values['email_subject_prefix'] = $this->reminderCleanText($str('email_subject_prefix'), 60);
 
         // --- Test recipients (CSV). ---
-        $recipients = [];
-        $parts      = preg_split('/[\s,;]+/', $str('allow_recipients'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $parsed     = MitalteliRemindersRules::parseRecipients($str('allow_recipients'));
+        $recipients = $parsed['valid'];
 
-        foreach (array_unique($parts) as $address) {
-            if (mb_strlen($address) > 254 || filter_var($address, FILTER_VALIDATE_EMAIL) === false) {
-                $errors[] = I18N::translate('Invalid email address: %s', e($address));
-            } else {
-                $recipients[] = $address;
-            }
+        foreach ($parsed['invalid'] as $address) {
+            $errors[] = I18N::translate('Invalid email address: %s', e($address));
         }
 
-        if (count($recipients) > self::REMINDER_MAX_RECIPIENTS) {
+        if ($parsed['too_many']) {
             $errors[] = I18N::translate('Too many test recipients (maximum %s).', I18N::number(self::REMINDER_MAX_RECIPIENTS));
         }
 
@@ -284,9 +282,7 @@ trait MitalteliRemindersSettings
     private function reminderCleanText(string $value, int $max): string
     {
         // Strip control characters (CR/LF would enable header injection).
-        $value = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value) ?? '';
-
-        return mb_substr(trim($value), 0, $max);
+        return MitalteliRemindersRules::cleanLine($value, $max);
     }
 
     private function reminderCronUrl(): string

@@ -9,6 +9,7 @@ use Fisharebest\Webtrees\I18N;
  * @var string               $title
  * @var string               $action_url
  * @var string               $cron_url
+ * @var string               $tests_url  the administrator's self-test page
  * @var bool                 $has_token
  * @var string               $revealed_token  the generated token, on the single page view that follows its generation; '' otherwise
  * @var array<string,string> $trees
@@ -189,6 +190,10 @@ $mode_labels = [
     <button type="submit" class="btn btn-primary"><?= I18N::translate('Save') ?></button>
     <a class="btn btn-secondary" href="<?= e(MitalteliRemindersRoutes::modulesAll()) ?>"><?= I18N::translate('Cancel') ?></a>
 </form>
+
+<p class="small mt-5 mb-0">
+    <a class="text-muted" href="<?= e($tests_url) ?>"><?= I18N::translate('Self-tests') ?></a>
+</p>
 
 <script>
 (function () {

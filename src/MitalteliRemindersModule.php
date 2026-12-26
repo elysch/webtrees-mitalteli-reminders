@@ -37,6 +37,8 @@ use Throwable;
 require_once __DIR__ . '/MitalteliRemindersVersionCheck.php';
 require_once __DIR__ . '/MitalteliRemindersCompat.php';
 require_once __DIR__ . '/MitalteliRemindersTheme.php';
+require_once __DIR__ . '/MitalteliRemindersRules.php';
+require_once __DIR__ . '/MitalteliRemindersSelfTests.php';
 require_once __DIR__ . '/MitalteliRemindersRoutes.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersSchema.php';
@@ -72,6 +74,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
     use ViewResponseTrait;
     use ModuleConfigTrait;
     use ModuleGlobalTrait;
+    use MitalteliRemindersSelfTests;
     use MitalteliRemindersSettings;
     use MitalteliRemindersCron;
 
@@ -92,8 +95,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
 
     // Used by the MitalteliRemindersCron and MitalteliRemindersSettings traits. They are
     // declared here and not in the traits because a trait cannot have constants before PHP 8.2.
-    private const REMINDER_XREF_PATTERN   = '/^[A-Za-z0-9]{1,20}$/';
-    private const REMINDER_MAX_RECIPIENTS = 100;
+    private const REMINDER_MAX_RECIPIENTS = MitalteliRemindersRules::MAX_RECIPIENTS;
 
 
     public const minimumWebtreesVersion = MitalteliRemindersVersionCheck::MINIMUM_WEBTREES_VERSION;
@@ -202,7 +204,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
 
         foreach ([$language, strtolower(substr($language, 0, 2))] as $code) {
             // The tag ends up in a file name: accept only a plain language tag.
-            if (preg_match('/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/', $code) !== 1) {
+            if (preg_match('/\A[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?\z/', $code) !== 1) {
                 continue;
             }
 
@@ -714,6 +716,11 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         // accented names.)
         $words = array_slice(preg_split('/\s+/u', $q, -1, PREG_SPLIT_NO_EMPTY) ?: [], 0, 6);
 
+        // Text that is not valid UTF-8 splits into no words at all: that is no search, not "everybody".
+        if ($words === []) {
+            return response(['results' => []]);
+        }
+
         $xrefs = MitalteliRemindersDb::xrefsByNameWords($tree->id(), $words, 15);
 
         $individuals = [];
@@ -803,8 +810,8 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
         $include_marriages = !empty($params['include_marriages']);
 
         // Clamp to sane ranges (0 = same day only, max one week ahead).
-        $days_ahead   = max(0, min(7, $days_ahead));
-        $max_distance = max(0, min(100, $max_distance));
+        $days_ahead   = MitalteliRemindersRules::days($days_ahead);
+        $max_distance = MitalteliRemindersRules::distance($max_distance);
 
         $subscriptions = new MitalteliRemindersSubscriptions();
 
@@ -837,7 +844,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
 
         // XREFs are alphanumeric (I123, X45, …). Reject anything else, and never
         // let someone follow their own birthday.
-        if ($target !== '' && $target !== $xref && preg_match('/^[A-Za-z0-9]+$/', $target) === 1) {
+        if ($target !== '' && $target !== $xref && MitalteliRemindersRules::isXref($target)) {
             $follows = new MitalteliRemindersFollows();
 
             if ($action === 'follow') {
@@ -867,7 +874,7 @@ class MitalteliRemindersModule extends AbstractModule implements ModuleCustomInt
             } elseif ($action === 'days') {
                 // '' = back to the general setting; otherwise 0 (same day) to 7.
                 $raw  = $params['days'] ?? '';
-                $days = is_string($raw) && preg_match('/^[0-7]$/', $raw) === 1 ? (int) $raw : null;
+                $days = is_string($raw) && preg_match('/\A[0-7]\z/', $raw) === 1 ? (int) $raw : null;
 
                 $follows->setDays($xref, $target, $days);
             } else {

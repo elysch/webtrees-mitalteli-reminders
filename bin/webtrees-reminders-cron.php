@@ -43,7 +43,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-const WEBTREES_REMINDERS_XREF_PATTERN = '/^[A-Za-z0-9]{1,20}$/';
+// Same character set as Gedcom::REGEX_XREF in webtrees
+const WEBTREES_REMINDERS_XREF_PATTERN = '/\A[A-Za-z0-9:_.-]{1,20}\z/';
 
 /**
  * Print a message to STDERR and stop.

@@ -15,6 +15,7 @@ use Fisharebest\Webtrees\Tree;
 use Throwable;
 
 require_once __DIR__ . '/MitalteliRemindersCompat.php';
+require_once __DIR__ . '/MitalteliRemindersRules.php';
 require_once __DIR__ . '/MitalteliRemindersDb.php';
 require_once __DIR__ . '/MitalteliRemindersRelationships.php';
 
@@ -67,6 +68,9 @@ class MitalteliRemindersService
         bool $include_deceased = false,
         bool $include_marriages = false
     ): string {
+        // The callers clamp these, but a corrupted row (days_ahead = 99999) must not make the loop below run for minutes.
+        $max_distance = MitalteliRemindersRules::distance($max_distance);
+
         $subscriber = Registry::individualFactory()->make($xref, $tree);
 
         if ($subscriber === null) {
@@ -74,7 +78,7 @@ class MitalteliRemindersService
         }
 
         // Hard cap: reminders never look more than a week ahead. 0 means "same day only".
-        $days_ahead = max(0, min(7, $days_ahead));
+        $days_ahead = MitalteliRemindersRules::days($days_ahead);
 
         // 0 == "unlimited" in the legacy settings.
         $effective_max = $max_distance === 0 ? 100 : $max_distance;
@@ -149,6 +153,7 @@ class MitalteliRemindersService
             return [];
         }
 
+        $max_distance = MitalteliRemindersRules::distance($max_distance);
         $horizon_days = max(1, min(366, $horizon_days));
 
         // 0 == "unlimited" — same convention as the digest.

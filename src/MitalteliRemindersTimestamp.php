@@ -25,7 +25,24 @@ final class MitalteliRemindersTimestamp
     {
         // Native date objects for the arithmetic; Carbon is only used to format.
         $this->date   = (new DateTimeImmutable('@' . $timestamp))->setTimezone(new DateTimeZone($timezone));
-        $this->locale = $locale;
+        $this->locale = self::knownLocale($locale);
+    }
+
+    /**
+     * A locale Carbon has translations for: the given one, else its language ("de_XX" -> "de"), else English.
+     * (Newer Carbon versions print a literal "L" for the format "LL" in a locale they do not know.)
+     */
+    public static function knownLocale(string $locale): string
+    {
+        $available = CarbonImmutable::getAvailableLocales();
+
+        foreach ([$locale, strtok($locale, '_-')] as $candidate) {
+            if (is_string($candidate) && in_array($candidate, $available, true)) {
+                return $candidate;
+            }
+        }
+
+        return 'en';
     }
 
     /** Julian day number of the (local) calendar day. */

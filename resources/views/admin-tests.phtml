@@ -1,0 +1,220 @@
+<?php
+
+declare(strict_types=1);
+
+use Fisharebest\Webtrees\I18N;
+use Mitalteli\Webtrees\Util\EventReminders\MitalteliRemindersRoutes;
+
+/**
+ * The administrator's self-test page: every test of the module, to run all at once or one by one.
+ * Each test is one POST to the "Tests" action and answers {id, status, message, ms}.
+ *
+ * @var string                                              $title
+ * @var array<string,string>                                $groups    group key => translated title
+ * @var array<int,array{id:string,group:string,title:string}> $tests
+ * @var string                                              $run_url
+ * @var string                                              $back_url  the module's preferences page
+ */
+
+$by_group = [];
+
+foreach ($tests as $test) {
+    $by_group[$test['group']][] = $test;
+}
+
+?>
+
+<?= view('components/breadcrumbs', ['links' => [MitalteliRemindersRoutes::controlPanel() => I18N::translate('Control panel'), MitalteliRemindersRoutes::modulesAll() => I18N::translate('Modules'), $back_url => I18N::translate('Preferences'), $title]]) ?>
+
+<h1><?= e($title) ?></h1>
+
+<p class="text-muted">
+    <?= I18N::translate('Each test runs on its own and changes nothing: tests that write to the database run in a transaction that is rolled back, with made-up identifiers.') ?>
+    <?= I18N::translate('A test is skipped when this site has nothing to try it on (for example, no family tree).') ?>
+</p>
+
+<div id="mt-tests" data-run-url="<?= e($run_url) ?>" data-csrf="<?= e(csrf_token()) ?>"
+     data-l-pass="<?= e(I18N::translate('Passed')) ?>" data-l-fail="<?= e(I18N::translate('Failed')) ?>" data-l-skip="<?= e(I18N::translate('Skipped')) ?>"
+     data-l-pending="<?= e(I18N::translate('Not run yet')) ?>" data-l-running="<?= e(I18N::translate('Running…')) ?>"
+     data-l-request-failed="<?= e(I18N::translate('The request failed.')) ?>">
+
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+        <button type="button" class="btn btn-primary" data-action="all"><?= I18N::translate('Run all tests') ?></button>
+        <button type="button" class="btn btn-outline-secondary" data-action="failed"><?= I18N::translate('Run failed tests') ?></button>
+        <button type="button" class="btn btn-outline-secondary" data-action="stop" disabled><?= I18N::translate('Stop') ?></button>
+        <a class="btn btn-link" href="<?= e($back_url) ?>"><?= I18N::translate('Back to preferences') ?></a>
+    </div>
+
+    <p class="mb-3" id="mt-summary" role="status" aria-live="polite">
+        <span class="badge bg-success badge-success"><?= I18N::translate('Passed') ?>: <span data-count="pass">0</span></span>
+        <span class="badge bg-danger badge-danger"><?= I18N::translate('Failed') ?>: <span data-count="fail">0</span></span>
+        <span class="badge bg-secondary badge-secondary"><?= I18N::translate('Skipped') ?>: <span data-count="skip">0</span></span>
+        <span class="badge bg-light badge-light text-dark border"><?= I18N::translate('Not run yet') ?>: <span data-count="pending"><?= count($tests) ?></span></span>
+        <span class="text-muted ms-2"><span data-total-ms>0</span> ms</span>
+    </p>
+
+    <?php foreach ($groups as $key => $label) : ?>
+        <?php if (empty($by_group[$key])) : ?>
+            <?php continue ?>
+        <?php endif ?>
+        <div class="card mb-3" data-group="<?= e($key) ?>">
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <strong><?= e($label) ?></strong>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-action="group" data-group="<?= e($key) ?>"><?= I18N::translate('Run group') ?></button>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm mb-0 align-middle">
+                    <tbody>
+                    <?php foreach ($by_group[$key] as $test) : ?>
+                        <tr data-test="<?= e($test['id']) ?>">
+                            <td class="text-nowrap" style="width: 1%"><span class="badge bg-light badge-light text-dark border" data-status><?= I18N::translate('Not run yet') ?></span></td>
+                            <td>
+                                <?= e($test['title']) ?>
+                                <div class="small text-muted"><code><?= e($test['id']) ?></code></div>
+                                <div class="small" data-message hidden></div>
+                            </td>
+                            <td class="text-nowrap text-muted small text-end" style="width: 1%"><span data-ms></span></td>
+                            <td class="text-nowrap text-end" style="width: 1%">
+                                <button type="button" class="btn btn-sm btn-outline-primary" data-action="one" data-id="<?= e($test['id']) ?>"><?= I18N::translate('Run') ?></button>
+                            </td>
+                        </tr>
+                    <?php endforeach ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    <?php endforeach ?>
+
+    <p class="mt-4"><a href="<?= e($back_url) ?>">&larr; <?= I18N::translate('Back to preferences') ?></a></p>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    var root = document.getElementById('mt-tests');
+    var labels = {pass: root.dataset.lPass, fail: root.dataset.lFail, skip: root.dataset.lSkip, pending: root.dataset.lPending, running: root.dataset.lRunning};
+    var classes = {pass: 'bg-success badge-success text-white', fail: 'bg-danger badge-danger text-white', skip: 'bg-secondary badge-secondary text-white',
+        pending: 'bg-light badge-light text-dark border', running: 'bg-info badge-info text-dark'};
+    var rows = {};
+    var state = {};
+    var queue = [];
+    var running = false;
+    var stopRequested = false;
+    var totalMs = 0;
+
+    Array.prototype.forEach.call(root.querySelectorAll('tr[data-test]'), function (row) {
+        rows[row.dataset.test] = row;
+        state[row.dataset.test] = 'pending';
+    });
+
+    function paint(id, status, message, ms) {
+        var row = rows[id];
+        var badge = row.querySelector('[data-status]');
+        var note = row.querySelector('[data-message]');
+
+        state[id] = status;
+        badge.className = 'badge ' + classes[status];
+        badge.textContent = labels[status];
+        note.hidden = !message;
+        note.textContent = message || '';
+        note.className = 'small ' + (status === 'fail' ? 'text-danger' : 'text-muted');
+        row.querySelector('[data-ms]').textContent = ms === null ? '' : ms + ' ms';
+    }
+
+    function summarise() {
+        var counts = {pass: 0, fail: 0, skip: 0, pending: 0, running: 0};
+
+        Object.keys(state).forEach(function (id) { counts[state[id] === 'running' ? 'pending' : state[id]]++; });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-count]'), function (el) { el.textContent = counts[el.dataset.count]; });
+        root.querySelector('[data-total-ms]').textContent = totalMs;
+    }
+
+    function setBusy(busy) {
+        running = busy;
+        Array.prototype.forEach.call(root.querySelectorAll('button[data-action]'), function (b) {
+            b.disabled = b.dataset.action === 'stop' ? !busy : busy;
+        });
+    }
+
+    function runOne(id) {
+        var body = 'test=' + encodeURIComponent(id);
+
+        return fetch(root.dataset.runUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-TOKEN': root.dataset.csrf, 'X-Requested-With': 'XMLHttpRequest'},
+            body: body
+        }).then(function (response) {
+            return response.json().then(function (data) { return data; }, function () {
+                return {status: 'fail', message: root.dataset.lRequestFailed + ' (HTTP ' + response.status + ')', ms: 0};
+            });
+        }).catch(function () {
+            return {status: 'fail', message: root.dataset.lRequestFailed, ms: 0};
+        });
+    }
+
+    function next() {
+        if (stopRequested || queue.length === 0) {
+            setBusy(false);
+            stopRequested = false;
+            summarise();
+
+            return;
+        }
+
+        var id = queue.shift();
+
+        paint(id, 'running', '', null);
+        rows[id].scrollIntoView({block: 'nearest'});
+
+        runOne(id).then(function (result) {
+            var status = ['pass', 'fail', 'skip'].indexOf(result.status) >= 0 ? result.status : 'fail';
+
+            totalMs += result.ms || 0;
+            paint(id, status, result.message || '', typeof result.ms === 'number' ? result.ms : null);
+            summarise();
+            next();
+        });
+    }
+
+    function start(ids) {
+        if (running || ids.length === 0) {
+            return;
+        }
+
+        queue = ids.slice();
+        stopRequested = false;
+        setBusy(true);
+        next();
+    }
+
+    root.addEventListener('click', function (event) {
+        var button = event.target.closest('button[data-action]');
+
+        if (!button || button.disabled) {
+            return;
+        }
+
+        var action = button.dataset.action;
+        var ids = Object.keys(rows);
+
+        if (action === 'one') {
+            start([button.dataset.id]);
+        } else if (action === 'all') {
+            totalMs = 0;
+            ids.forEach(function (id) { paint(id, 'pending', '', null); });
+            summarise();
+            start(ids);
+        } else if (action === 'failed') {
+            start(ids.filter(function (id) { return state[id] === 'fail'; }));
+        } else if (action === 'group') {
+            start(ids.filter(function (id) { return rows[id].closest('[data-group]').dataset.group === button.dataset.group; }));
+        } else if (action === 'stop') {
+            stopRequested = true;
+        }
+    });
+
+    summarise();
+})();
+</script>

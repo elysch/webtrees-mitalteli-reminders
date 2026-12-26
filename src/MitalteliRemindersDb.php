@@ -351,6 +351,18 @@ final class MitalteliRemindersDb
      */
     public static function xrefsByNameWords(int $tree_id, array $words, int $limit): array
     {
+        // A NUL byte is not allowed in a PostgreSQL string: drop it rather than fail the search.
+        $words = array_values(array_filter(array_map(static function (string $word): string {
+            return str_replace("\0", '', $word);
+        }, array_values($words)), static function (string $word): bool {
+            return $word !== '';
+        }));
+
+        // No words is not "everybody": it finds nobody.
+        if ($words === [] || $limit <= 0) {
+            return [];
+        }
+
         if (self::modern()) {
             return MitalteliRemindersModernDb::xrefsByNameWords($tree_id, $words, $limit);
         }
